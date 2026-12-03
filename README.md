@@ -177,9 +177,20 @@ bun format
 
 ## API
 
-The backend exposes a JSON API under `/api` — libraries, media, tags, jobs, settings, the AI
-tagger, the downloader, dashboard stats, uploads, and a health check. Full reference with
-request/response shapes: **[docs/API.md](docs/API.md)**.
+The backend exposes a JSON API under `/api` — libraries, media, tags, boards, characters, Discover,
+trash, backups, jobs, settings, the AI tagger, the downloader, dashboard stats, uploads, auth, and a
+health check. Full reference with request/response shapes: **[docs/API.md](docs/API.md)**.
+
+## More docs
+
+| Doc | What's in it |
+|---|---|
+| [docs/SETUP.md](docs/SETUP.md) | Docker overrides, resource limits per platform, workspace layout |
+| [docs/API.md](docs/API.md) | Every HTTP endpoint |
+| [docs/video-tagging.md](docs/video-tagging.md) | How videos are tagged from several frames |
+| [docs/semantic-search.md](docs/semantic-search.md) | Search by description: model, indexing, ranking |
+| [docs/discover-tuning.md](docs/discover-tuning.md) | How Discover's ranking was tuned, and how to re-run the numbers |
+| [docs/NOT-DONE.md](docs/NOT-DONE.md) | Known gaps from the 1.8.0 roadmap and what couldn't be tested |
 
 ## Project Structure
 
@@ -196,9 +207,13 @@ sakuya/
 │           ├── routes/     # Pages
 │           ├── components/
 │           ├── hooks/
-│           └── lib/
-├── packages/shared/      # Types/utilities shared between server and web
-└── docker/                # nginx config for the container build
+│           ├── lib/
+│           └── releases/   # Release notes (one X.Y.Z.md per version) shown as "What's new"
+├── packages/shared/      # Types, config schema and utilities shared between server and web
+├── desktop/               # Electron shell: tray, auto-update, bundles Bun + the server
+├── docker/                # nginx config for the container build
+├── docs/                  # Guides, API reference and screenshots
+└── .github/workflows/     # CI, desktop builds and the manual Release workflow
 ```
 
 ## License
