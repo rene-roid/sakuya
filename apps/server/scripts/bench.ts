@@ -248,6 +248,9 @@ try {
   }
   report.thumbnails60Ms = round(grid.sort((a, b) => a - b)[10]);
   report.peakRssMb = Math.round(procStat('VmHWM') / 1024);
+  // What the server keeps holding once the work is done.
+  await Bun.sleep(3000);
+  report.settledRssMb = Math.round(procStat('VmRSS') / 1024);
 
   const json = JSON.stringify(report, null, 2);
   if (args.out) fs.writeFileSync(args.out, json);
