@@ -30,12 +30,11 @@ function patchPages(
  * feed at all, whose cards kept showing the old state.
  */
 export function patchCachedMedia(queryClient: QueryClient, id: number, patch: Partial<Media>): void {
-  queryClient.setQueriesData<InfiniteData<MediaListResponse>>({ queryKey: ['media'] }, (data) =>
-    patchPages(data, id, patch),
-  );
-  queryClient.setQueriesData<InfiniteData<MediaListResponse>>({ queryKey: ['discover'] }, (data) =>
-    patchPages(data, id, patch),
-  );
+  for (const key of ['media', 'discover', 'character-media']) {
+    queryClient.setQueriesData<InfiniteData<MediaListResponse>>({ queryKey: [key] }, (data) =>
+      patchPages(data, id, patch),
+    );
+  }
   queryClient.setQueriesData<DashboardResponse>({ queryKey: ['dashboard'] }, (data) =>
     data
       ? {
@@ -57,7 +56,28 @@ export function patchCachedMedia(queryClient: QueryClient, id: number, patch: Pa
   );
 }
 
-/** Media lists filtered to liked items: a like change adds or removes rows, so these do refetch. */
-export function isLikedMediaList(queryKey: readonly unknown[]): boolean {
-  return queryKey[0] === 'media' && (queryKey[1] as MediaFilters | undefined)?.liked === true;
+/** Take one deleted item out of every cached media list, instead of refetching each loaded page. */
+export function removeCachedMedia(queryClient: QueryClient, id: number): void {
+  for (const key of ['media', 'discover']) {
+    queryClient.setQueriesData<InfiniteData<MediaListResponse>>({ queryKey: [key] }, (data) => {
+      if (!data?.pages?.some((page) => page.items.some((m) => m.id === id))) return data;
+      return {
+        ...data,
+        pages: data.pages.map((page) => ({
+          ...page,
+          items: page.items.filter((m) => m.id !== id),
+          total: page.total === null ? null : page.total - 1,
+        })),
+      };
+    });
+  }
+  // Paged by offset, so a row missing here but not on the server would make the next page skip one.
+  queryClient.invalidateQueries({ queryKey: ['character-media'] });
+}
+
+/** Refetch only the media lists whose filters match: a change that adds, removes or reorders their rows. */
+export function refetchMediaLists(queryClient: QueryClient, affected: (filters: MediaFilters) => boolean): void {
+  queryClient.invalidateQueries({
+    predicate: ({ queryKey }) => queryKey[0] === 'media' && !!queryKey[1] && affected(queryKey[1] as MediaFilters),
+  });
 }

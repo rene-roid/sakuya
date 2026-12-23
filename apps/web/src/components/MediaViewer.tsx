@@ -19,9 +19,10 @@ import {
 import type { Board, Media, MediaTag, TagCategory } from '@sakuya/shared';
 import { api, fileUrl, thumbUrl } from '../lib/api';
 import { CATEGORIES, categoryLabel, formatBytes, formatDuration, timeAgo } from '../lib/format';
-import { patchCachedMedia } from '../lib/mediaCache';
+import { patchCachedMedia, refetchMediaLists, removeCachedMedia } from '../lib/mediaCache';
 import { TRASH_DAYS } from '../lib/trash';
 import { toast, toastError } from './Toast';
+import { useDebounce } from '../hooks/useDebounce';
 import { useSettings } from '../hooks/useSettings';
 import { HeartButton } from './HeartButton';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -100,6 +101,9 @@ function useFitSize(width: number | null, height: number | null) {
   return { paneRef, size };
 }
 
+/** How long an item stays open before its details are fetched. */
+const SETTLE_MS = 150;
+
 export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }: MediaViewerProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -131,11 +135,33 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
   const lastPlayedTime = useRef(0);
   const pendingWatchedSeconds = useRef(0);
 
+  // Holding an arrow key passes dozens of items; only the one it stops on loads its details.
+  const settled = useDebounce(item?.id, SETTLE_MS) === item?.id && !!item;
+
   const { data: detail } = useQuery({
     queryKey: ['media-detail', item?.id],
     queryFn: () => api.mediaDetail(item.id),
-    enabled: !!item,
+    enabled: settled,
   });
+
+  const nextImageId = items[index + 1]?.type === 'image' ? items[index + 1].id : undefined;
+  useEffect(() => {
+    if (!settled || !nextImageId) return;
+    const next = new Image();
+    next.fetchPriority = 'low';
+    next.src = fileUrl(nextImageId);
+    return () => next.removeAttribute('src');
+  }, [settled, nextImageId]);
+
+  // A removed <img> keeps downloading. Clearing its src is what stops a skipped original.
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img) return;
+    // StrictMode runs the cleanup once on an image that stays.
+    if (!img.hasAttribute('src')) img.src = fileUrl(item.id);
+    return () => img.removeAttribute('src');
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the element changes with the id alone
+  }, [item?.id]);
 
   const settings = useSettings();
   const rememberMute = settings?.remember_mute_state === '1';
@@ -145,7 +171,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
   const { data: similar } = useQuery({
     queryKey: ['similar', item?.id],
     queryFn: () => api.similar(item.id),
-    enabled: !!item,
+    enabled: settled,
     staleTime: 30_000,
   });
 
@@ -175,7 +201,10 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
       if (completedRef.current) return;
       const progress = Math.min(video.currentTime / video.duration, 1);
       const shouldSend =
-        force || progress >= 0.98 || Math.abs(progress - lastSavedProgress.current) >= 0.03 || pendingWatchedSeconds.current >= WATCHED_FLUSH_SECONDS;
+        force ||
+        progress >= 0.98 ||
+        Math.abs(progress - lastSavedProgress.current) >= 0.03 ||
+        pendingWatchedSeconds.current >= WATCHED_FLUSH_SECONDS;
       if (!shouldSend) return;
       if (progress >= 0.98) completedRef.current = true;
       lastSavedProgress.current = progress;
@@ -259,7 +288,9 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
       if (delta > 0 && delta < 2) pendingWatchedSeconds.current += delta;
       if (!completedRef.current && pendingWatchedSeconds.current > 0 && video.duration) {
         lastSavedProgress.current = Math.min(video.currentTime / video.duration, 1);
-        api.saveProgress(mediaId, { progress: lastSavedProgress.current, watchedDelta: pendingWatchedSeconds.current }).catch(() => {});
+        api
+          .saveProgress(mediaId, { progress: lastSavedProgress.current, watchedDelta: pendingWatchedSeconds.current })
+          .catch(() => {});
         pendingWatchedSeconds.current = 0;
       }
       // Reopening resumes from the cached list row, which still holds the progress it was fetched with.
@@ -334,12 +365,18 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
   );
 
   const tagMutation = useMutation({
-    mutationFn: (body: { add?: string[]; remove?: string[]; category?: TagCategory; setCategory?: Record<string, TagCategory> }) =>
-      api.patchTags(item.id, body),
+    mutationFn: (body: {
+      add?: string[];
+      remove?: string[];
+      category?: TagCategory;
+      setCategory?: Record<string, TagCategory>;
+    }) => api.patchTags(item.id, body),
     onSuccess: (updated) => {
       queryClient.setQueryData(['media-detail', updated.id], updated);
+      patchCachedMedia(queryClient, updated.id, { tagCount: updated.tagCount, taggedAt: updated.taggedAt });
       queryClient.invalidateQueries({ queryKey: ['tags'] });
-      queryClient.invalidateQueries({ queryKey: ['media'] });
+      // Text search covers tags too.
+      refetchMediaLists(queryClient, (filters) => filters.tags.length > 0 || filters.q.length > 0);
       toast('Tags saved');
     },
   });
@@ -348,7 +385,8 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
     mutationFn: (filename: string) => api.renameMedia(item.id, filename),
     onSuccess: (updated) => {
       queryClient.setQueryData(['media-detail', updated.id], updated);
-      queryClient.invalidateQueries({ queryKey: ['media'] });
+      patchCachedMedia(queryClient, updated.id, { filename: updated.filename, path: updated.path });
+      refetchMediaLists(queryClient, (filters) => filters.sort === 'name' || filters.q.length > 0);
       setRenaming(false);
       toast('Renamed');
     },
@@ -357,7 +395,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
   const deleteMutation = useMutation({
     mutationFn: () => api.deleteMedia(item.id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['media'] });
+      removeCachedMedia(queryClient, item.id);
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['trash'] });
       toast('Moved to Trash');
@@ -439,7 +477,21 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
             ref={imgRef}
             src={fileUrl(item.id)}
             alt={displayName}
-            style={size ? { width: size.width, height: size.height } : undefined}
+            // The thumbnail, already loaded by the grid, stands in until the original is there. With the
+            // thumbnail cache off it is the original again, so there is nothing to gain.
+            style={
+              size
+                ? {
+                    width: size.width,
+                    height: size.height,
+                    background:
+                      settings?.thumbnail_cache_enabled !== '0'
+                        ? `url(${thumbUrl(item.id)}) center / 100% 100% no-repeat`
+                        : undefined,
+                  }
+                : undefined
+            }
+            onLoad={(e) => (e.currentTarget.style.background = 'none')}
             className="max-h-[95%] max-w-[98%] rounded-xl object-contain shadow-[0_20px_60px_rgba(0,0,0,0.6)] sm:max-h-[85%] sm:max-w-[92%]"
           />
         )}
@@ -524,11 +576,11 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
           </div>
           {detail?.id === item.id && detail.sourceUrl && <SourceRow url={detail.sourceUrl} />}
           <MetaRow label="Size" value={formatBytes(item.sizeBytes)} />
+          <MetaRow label="Dimensions" value={item.width && item.height ? `${item.width}×${item.height}` : '—'} />
           <MetaRow
-            label="Dimensions"
-            value={item.width && item.height ? `${item.width}×${item.height}` : '—'}
+            label="Type"
+            value={item.type === 'video' ? `Video · ${formatDuration(item.durationSeconds) ?? ''}` : 'Image'}
           />
-          <MetaRow label="Type" value={item.type === 'video' ? `Video · ${formatDuration(item.durationSeconds) ?? ''}` : 'Image'} />
           <MetaRow label="Added" value={timeAgo(item.createdAt)} />
           <MetaRow label="Views" value={`${item.viewCount} · last ${timeAgo(item.lastViewedAt)}`} />
           {item.type === 'video' && item.watchedSeconds > 0 && (
@@ -636,7 +688,7 @@ function BoardsSection({ mediaId, boards }: { mediaId: number; boards: Board[] }
     queryClient.invalidateQueries({ queryKey: ['media-detail', mediaId] });
     queryClient.invalidateQueries({ queryKey: ['boards'] });
     // Board views are media lists filtered by boardId, so they need to re-fetch too.
-    queryClient.invalidateQueries({ queryKey: ['media'] });
+    refetchMediaLists(queryClient, (filters) => filters.boardId !== undefined);
   };
 
   const addMutation = useMutation({
@@ -758,7 +810,9 @@ function SourceRow({ url }: { url: string }) {
         title={url}
         className="flex min-w-0 items-center gap-1.5 font-semibold text-accent hover:opacity-80"
       >
-        <span className="truncate">View source{host && <span className="font-normal text-zinc-500"> · {host}</span>}</span>
+        <span className="truncate">
+          View source{host && <span className="font-normal text-zinc-500"> · {host}</span>}
+        </span>
         <ExternalLink size={12} className="flex-none" />
       </a>
     </div>
@@ -783,7 +837,11 @@ function TagPill({
   if (renaming) {
     return (
       <div className={`flex items-center rounded-full text-xs ${categoryClasses(tag.category)}`}>
-        <TagRenameInput tag={tag} onDone={() => setRenaming(false)} className="h-6 w-[150px] rounded-full px-2.5 py-0" />
+        <TagRenameInput
+          tag={tag}
+          onDone={() => setRenaming(false)}
+          className="h-6 w-[150px] rounded-full px-2.5 py-0"
+        />
       </div>
     );
   }
@@ -878,7 +936,12 @@ function SimilarPanel({
       </summary>
       <div className="flex flex-col gap-2 px-3 pb-3">
         {duplicates.length > 0 && (
-          <Section title={`Duplicates (${duplicates.length})`} items={duplicates} previousId={previousId} onPick={onPick} />
+          <Section
+            title={`Duplicates (${duplicates.length})`}
+            items={duplicates}
+            previousId={previousId}
+            onPick={onPick}
+          />
         )}
         {similar.length > 0 && (
           <Section title={`Similar (${similar.length})`} items={similar} previousId={previousId} onPick={onPick} />

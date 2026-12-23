@@ -124,7 +124,8 @@ function filterParams(filters: MediaFilters): URLSearchParams {
 
 function mediaQueryString(filters: MediaFilters, cursor?: string): string {
   const params = filterParams(filters);
-  params.set('limit', '60');
+  // A small first page shows sooner; bigger ones after it mean fewer requests to scroll and to refetch.
+  params.set('limit', cursor ? '200' : '60');
   if (cursor) params.set('cursor', cursor);
   return params.toString();
 }
