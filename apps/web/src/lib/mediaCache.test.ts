@@ -76,3 +76,13 @@ test('only the media lists a change affects are refetched', () => {
   refetchMediaLists(client, (filters) => filters.tags.length > 0);
   expect(keys.map((key) => client.getQueryState(key)!.isInvalidated)).toEqual([true, false, false, false]);
 });
+
+test('an edit leaves a list as old, and as due for a refetch, as it was', () => {
+  const client = new QueryClient();
+  const board = ['media', { boardId: 1, tags: [] }];
+  client.setQueryData(board, pages([1, 2]), { updatedAt: 1000 });
+  client.invalidateQueries({ queryKey: board });
+  patchCachedMedia(client, 2, { liked: true });
+  removeCachedMedia(client, 1);
+  expect(client.getQueryState(board)).toMatchObject({ dataUpdatedAt: 1000, isInvalidated: true });
+});
