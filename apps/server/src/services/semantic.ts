@@ -88,7 +88,6 @@ export async function runEmbeddingJob(job: JobHandle, mediaIds: number[]): Promi
     (done, total) => `Indexed ${done}/${total} files…`,
     (id) => `embedding failed for media ${id}:`,
     embedOne,
-    1,
   );
   return `Completed. ${mediaIds.length - errors} files indexed${errors ? `, ${errors} errors` : ''}.`;
 }

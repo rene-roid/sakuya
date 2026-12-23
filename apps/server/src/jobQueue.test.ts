@@ -3,13 +3,31 @@ import { useTestConfig, waitForJob } from './testConfig';
 
 useTestConfig('jobqueue');
 
-const { enqueueJob, listJobs } = await import('./services/jobQueue');
+const { eachWithProgress, enqueueJob, listJobs } = await import('./services/jobQueue');
 
 const settled = async (id: number) => (await waitForJob(id, 2_000)).status;
 
 test('the job list is newest first and capped at the limit', () => {
   for (const label of ['first', 'second', 'third']) enqueueJob('cleanup', label, async () => {});
   expect(listJobs(2).map((job) => job.label)).toEqual(['third', 'second']);
+});
+
+test('progress counts every finished item while a long one runs', async () => {
+  const seen: number[] = [];
+  let finishLast = () => {};
+  const last = new Promise<void>((resolve) => (finishLast = resolve));
+  const run = eachWithProgress(
+    { id: 0, update: (patch) => void seen.push(patch.progress!) },
+    [1, 2, 3, 4],
+    (done) => `${done}`,
+    () => 'failed',
+    (item) => (item === 4 ? last : Promise.resolve()),
+  );
+  await Bun.sleep(400);
+  expect(seen.at(-1)).toBe(3);
+  finishLast();
+  expect(await run).toBe(0);
+  expect(seen.at(-1)).toBe(4);
 });
 
 test('a job whose body throws before returning a promise fails and frees its key', async () => {

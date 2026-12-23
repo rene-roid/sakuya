@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { eq } from 'drizzle-orm';
 import { THUMBS_DIR } from '../lib/config';
 import { db, schema } from '../db';
-import { enqueueJob, eachWithProgress, type JobHandle } from './jobQueue';
+import { enqueueJob, eachWithProgress, FILE_WORKERS, type JobHandle } from './jobQueue';
 import { mediaRowsByIds, type MediaRow } from '../lib/mediaByIds';
 import { run, FFMPEG_PATH } from '../lib/run';
 import { thumbnailCacheEnabled } from '../lib/settings';
@@ -92,6 +92,8 @@ function regenerateJob(label: string, rows: (typeof schema.media.$inferSelect)[]
   return enqueueJob('thumbnail', label, async (job: JobHandle) => {
     job.update({ total: rows.length, log: `Regenerating ${rows.length} thumbnails…` });
     let regenerated = 0;
+    // One preview at a time: they share a few slots with the cards someone is hovering right now.
+    let previews: Promise<unknown> = Promise.resolve();
     const errors = await eachWithProgress(
       job,
       rows,
@@ -101,9 +103,14 @@ function regenerateJob(label: string, rows: (typeof schema.media.$inferSelect)[]
         if (!fs.existsSync(row.path)) return;
         await generateThumbnail(row.path, row.id, row.type, row.durationSeconds ?? null);
         db.update(schema.media).set({ thumbnailPath: thumbPathFor(row.id) }).where(eq(schema.media.id, row.id)).run();
-        if (row.type === 'video' && thumbnailCacheEnabled()) await generateSprite(row);
+        if (row.type === 'video' && thumbnailCacheEnabled()) {
+          const mine = previews.then(() => generateSprite(row));
+          previews = mine.catch(() => {});
+          await mine;
+        }
         regenerated++;
       },
+      FILE_WORKERS,
     );
     return `Completed. ${regenerated} regenerated${errors ? `, ${errors} errors` : ''}.`;
   }, libraryId);
