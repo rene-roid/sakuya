@@ -17,6 +17,33 @@ sqlite.exec('PRAGMA busy_timeout = 5000;');
 
 const isFreshDb = !sqlite.query(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'libraries'`).get();
 
+// media_tags used to be a rowid table, which stored every (media_id, tag_id) twice and made a tag
+// filter look each row up a second time. SQLite can't convert one in place, so it is copied. This runs
+// before the block below, which puts back the index and triggers that go with the old table.
+const MEDIA_TAGS_COLUMNS = `
+  media_id INTEGER NOT NULL,
+  tag_id INTEGER NOT NULL,
+  confidence REAL,
+  source TEXT NOT NULL DEFAULT 'user',
+  PRIMARY KEY (media_id, tag_id)
+`;
+const mediaTagsSql = (
+  sqlite.query(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'media_tags'`).get() as {
+    sql: string;
+  } | null
+)?.sql;
+if (mediaTagsSql && !/WITHOUT ROWID/i.test(mediaTagsSql)) {
+  sqlite.transaction(() => {
+    sqlite.exec(`
+      CREATE TABLE media_tags_new (${MEDIA_TAGS_COLUMNS}) WITHOUT ROWID;
+      INSERT INTO media_tags_new (media_id, tag_id, confidence, source)
+        SELECT media_id, tag_id, confidence, source FROM media_tags ORDER BY media_id, tag_id;
+      DROP TABLE media_tags;
+      ALTER TABLE media_tags_new RENAME TO media_tags;
+    `);
+  })();
+}
+
 sqlite.exec(`
 CREATE TABLE IF NOT EXISTS libraries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -85,6 +112,7 @@ CREATE INDEX IF NOT EXISTS media_last_viewed_idx ON media(last_viewed_at);
 -- (type, created_at) rather than type alone, which made a ?type= listing sort every matching row
 -- in a temp b-tree to serve the default recent sort.
 CREATE INDEX IF NOT EXISTS media_type_created_idx ON media(type, created_at);
+CREATE INDEX IF NOT EXISTS media_library_type_idx ON media(library_id, type, created_at);
 CREATE INDEX IF NOT EXISTS media_hash_idx ON media(content_hash);
 CREATE INDEX IF NOT EXISTS media_liked_idx ON media(liked);
 CREATE TABLE IF NOT EXISTS tags (
@@ -95,13 +123,7 @@ CREATE TABLE IF NOT EXISTS tags (
   display_name TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS tags_name_idx ON tags(name);
-CREATE TABLE IF NOT EXISTS media_tags (
-  media_id INTEGER NOT NULL,
-  tag_id INTEGER NOT NULL,
-  confidence REAL,
-  source TEXT NOT NULL DEFAULT 'user',
-  PRIMARY KEY (media_id, tag_id)
-);
+CREATE TABLE IF NOT EXISTS media_tags (${MEDIA_TAGS_COLUMNS}) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS media_tags_tag_idx ON media_tags(tag_id);
 -- AI tags the user removed from one item, so a retag doesn't put them back.
 CREATE TABLE IF NOT EXISTS media_tag_vetoes (
@@ -400,6 +422,10 @@ if (unbanded.length > 0) {
 // yet. Creating them after the backfill is also cheaper than maintaining them during it.
 // IF NOT EXISTS keeps this idempotent across both fresh and migrated databases.
 sqlite.exec(BANDS.map((i) => `CREATE INDEX IF NOT EXISTS media_phash_b${i}_idx ON media(phash_b${i});`).join('\n'));
+// Continue Watching: without it the dashboard walked everything ever viewed to find 12 unfinished items.
+sqlite.exec(
+  'CREATE INDEX IF NOT EXISTS media_in_progress_idx ON media(last_viewed_at) WHERE view_progress > 0.01 AND view_progress < 0.98',
+);
 // After the migrations for the same reason: display_name is added by one.
 sqlite.exec('CREATE UNIQUE INDEX IF NOT EXISTS tags_display_name_idx ON tags(display_name COLLATE NOCASE)');
 

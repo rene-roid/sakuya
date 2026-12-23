@@ -45,6 +45,22 @@ CREATE TABLE media (
   perceptual_hash TEXT
 );
 CREATE INDEX media_type_idx ON media(type);
+CREATE TABLE tags (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'general',
+  usage_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE media_tags (
+  media_id INTEGER NOT NULL,
+  tag_id INTEGER NOT NULL,
+  confidence REAL,
+  source TEXT NOT NULL DEFAULT 'user',
+  PRIMARY KEY (media_id, tag_id)
+);
+INSERT INTO media (library_id, source, path, filename, type, created_at) VALUES (1, 'folder', '/m/a.png', 'a.png', 'image', 1);
+INSERT INTO tags (name) VALUES ('sky'), ('sea'), ('sun');
+INSERT INTO media_tags VALUES (1, 2, 0.5, 'ai'), (1, 1, NULL, 'user');
 `);
 legacy.close();
 
@@ -88,6 +104,28 @@ describe('schema migrations', () => {
 
     expect(indexes).toContain('media_type_created_idx');
     expect(indexes).not.toContain('media_type_idx');
+  });
+
+  test('media_tags becomes a WITHOUT ROWID table, keeping its rows, index and search triggers', async () => {
+    const { sqlite } = await import('./db');
+
+    const objects = sqlite.query(`SELECT name, sql FROM sqlite_master WHERE tbl_name = 'media_tags'`).all() as {
+      name: string;
+      sql: string | null;
+    }[];
+    expect(objects.find((o) => o.name === 'media_tags')?.sql).toContain('WITHOUT ROWID');
+    expect(objects.map((o) => o.name)).toEqual(
+      expect.arrayContaining(['media_tags_tag_idx', 'media_tags_fts_ai', 'media_tags_fts_ad']),
+    );
+    expect(sqlite.query('SELECT * FROM media_tags').all()).toEqual([
+      { media_id: 1, tag_id: 1, confidence: null, source: 'user' },
+      { media_id: 1, tag_id: 2, confidence: 0.5, source: 'ai' },
+    ]);
+
+    const found = (term: string) => sqlite.query('SELECT rowid FROM media_fts WHERE media_fts MATCH ?').all(term).length;
+    expect([found('sky'), found('sun')]).toEqual([1, 0]);
+    sqlite.exec('INSERT INTO media_tags (media_id, tag_id) VALUES (1, 3)');
+    expect(found('sun')).toBe(1);
   });
 
   test('the live schema matches the Drizzle definitions', async () => {

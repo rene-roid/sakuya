@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db, schema } from '../db';
 import { DEFAULT_MODEL_ID } from './config';
 
@@ -36,8 +36,15 @@ export const DEFAULTS: Record<string, string> = {
   semantic_search_enabled: '0',
 };
 
+// Prepared once: every thumbnail request reads a setting, and building the query cost more than running it.
+const settingByKey = db
+  .select()
+  .from(schema.settings)
+  .where(eq(schema.settings.key, sql.placeholder('key')))
+  .prepare();
+
 export function getSetting(key: string): string {
-  const row = db.select().from(schema.settings).where(eq(schema.settings.key, key)).get();
+  const row = settingByKey.get({ key });
   return row?.value ?? DEFAULTS[key] ?? '';
 }
 
