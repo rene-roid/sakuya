@@ -15,7 +15,8 @@ const config = path.join(dataDir, 'sakuya.config.json');
 const base = 'http://127.0.0.1:38999';
 
 function run(...cmd: string[]) {
-  if (!Bun.spawnSync(cmd, { cwd: app, stdout: 'inherit', stderr: 'inherit' }).success) throw new Error(`Failed: ${cmd}`);
+  if (!Bun.spawnSync(cmd, { cwd: app, stdout: 'inherit', stderr: 'inherit' }).success)
+    throw new Error(`Failed: ${cmd}`);
 }
 async function api(route: string, body?: object) {
   const init = body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
@@ -34,7 +35,18 @@ async function until<T>(what: string, check: () => Promise<T | false>): Promise<
 mkdirSync(media);
 copyFileSync(path.join(import.meta.dir, '../apps/web/public/icon.png'), path.join(media, 'picture.png'));
 const ffmpeg = path.join(app, `node_modules/ffmpeg-static/ffmpeg${exe}`);
-run(ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=2', '-pix_fmt', 'yuv420p', path.join(media, 'video.mp4'));
+run(
+  ffmpeg,
+  '-v',
+  'error',
+  '-f',
+  'lavfi',
+  '-i',
+  'testsrc=duration=2',
+  '-pix_fmt',
+  'yuv420p',
+  path.join(media, 'video.mp4'),
+);
 // The tagger loads this only once it is turned on.
 run(bun, '-e', "await import('onnxruntime-node')");
 writeFileSync(config, JSON.stringify({ server: { dataDir, port: 38999, host: '127.0.0.1' } }));
@@ -56,7 +68,8 @@ try {
     return list.items.length === 2 && list.items;
   });
   // The duration comes from ffprobe.
-  if (!items.some((item: { durationSeconds: number | null }) => item.durationSeconds)) throw new Error('No video duration');
+  if (!items.some((item: { durationSeconds: number | null }) => item.durationSeconds))
+    throw new Error('No video duration');
   for (const item of items) await api(`/api/media/${item.id}/thumbnail`);
   await api('/');
   console.log('Smoke test passed');
