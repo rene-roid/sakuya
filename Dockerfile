@@ -19,7 +19,24 @@ FROM nginx:1.27-alpine AS web
 COPY --from=web-build /app/apps/web/dist /usr/share/nginx/html
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
 
-FROM deps AS server
+# Only what the server runs: no web or lint packages, and no native binaries for other systems.
+FROM oven/bun:1 AS server-deps
+WORKDIR /app
+COPY package.json bun.lock ./
+COPY apps/server/package.json apps/server/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY packages/shared/package.json packages/shared/package.json
+RUN bun install --frozen-lockfile --production --filter @sakuya/server \
+  && keep="linux/$(bun -e 'console.log(process.arch)')" \
+  && for dir in node_modules/.bun/onnxruntime-node@*/node_modules/onnxruntime-node/bin/napi-v*/*/* \
+                node_modules/.bun/ffprobe-static@*/node_modules/ffprobe-static/bin/*/*; do \
+       case "$dir" in */"$keep") ;; *) rm -rf "$dir" ;; esac; \
+     done \
+  && rm -rf node_modules/.bun/@img+sharp*linuxmusl* /root/.bun/install/cache
+
+FROM oven/bun:1 AS server
+WORKDIR /app
+COPY --from=server-deps /app /app
 COPY apps/server apps/server
 COPY packages/shared packages/shared
 WORKDIR /app/apps/server

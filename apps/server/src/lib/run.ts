@@ -1,8 +1,12 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import ffmpegStatic from 'ffmpeg-static';
+import ffprobeStatic from 'ffprobe-static';
 
 export const FFMPEG_PATH: string = (ffmpegStatic as unknown as string) ?? 'ffmpeg';
+// ffprobe-static has no build for Linux on ARM but names a path anyway; the system's own is used there.
+export const FFPROBE_PATH: string = fs.existsSync(ffprobeStatic.path) ? ffprobeStatic.path : 'ffprobe';
 
 /** Comfortably more than the 300 characters reported on failure, small enough to never matter. */
 const STDERR_TAIL = 4_000;
