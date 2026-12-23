@@ -53,6 +53,9 @@ jobs:
       # Native modules (sharp, onnxruntime) are per-OS, which is why each installer builds on its own OS.
       - run: bash desktop/stage.sh
 
+      # A release updates every installed app by itself, so check that this one starts and scans.
+      - run: bun desktop/smoke.ts
+
       - run: npx electron-builder ${{ matrix.target }} --publish never -c.extraMetadata.version="$(bun -e 'console.log(require("../package.json").version)')"
         working-directory: desktop
 
