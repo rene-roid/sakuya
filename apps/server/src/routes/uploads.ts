@@ -11,8 +11,7 @@ import { UPLOADS_DIR } from '../lib/config';
 import { wrap, readFormData, formFiles, sanitizeFilename } from '../lib/http';
 import { indexFile, mediaTypeForExt } from '../services/scanner';
 import { aiTaggingEnabled } from '../lib/settings';
-import { enqueueJob } from '../services/jobQueue';
-import { modelReady, runTagJob } from '../services/tagger';
+import { enqueueTagJob, modelReady } from '../services/tagger';
 
 export const uploadsRouter = Router();
 
@@ -37,23 +36,25 @@ async function indexUpload(dest: string, name: string, libraryId: number): Promi
   return null;
 }
 
-const awaitingTags = new Map<number, number[]>();
-
-/** Queue AI tagging for new uploads. Files arrive one request each, so a job still waiting takes them all. */
 function tagUploads(libraryId: number, mediaIds: number[]): void {
-  if (!mediaIds.length || !aiTaggingEnabled() || !modelReady()) return;
-  awaitingTags.set(libraryId, [...(awaitingTags.get(libraryId) ?? []), ...mediaIds]);
-  enqueueJob(
-    'tag',
-    'AI tag: uploads',
-    (job) => {
-      const ids = awaitingTags.get(libraryId) ?? [];
-      awaitingTags.delete(libraryId);
-      return runTagJob(job, ids);
-    },
-    libraryId,
-    `tag-uploads:${libraryId}`,
-  );
+  if (mediaIds.length && aiTaggingEnabled() && modelReady()) {
+    enqueueTagJob(mediaIds, `AI tag: ${mediaIds.length} uploads`, libraryId);
+  }
+}
+
+/** Longer than the gap between two files of one batch. */
+const BATCH_OVER_MS = 3000;
+const untagged = new Map<number, number[]>();
+let receiving = 0;
+let batchOver: ReturnType<typeof setTimeout> | undefined;
+
+/** Raw uploads arrive one file per request. They are tagged as one job, once no more are coming. */
+function tagWhenQuiet(): void {
+  if (receiving > 0) return;
+  batchOver = setTimeout(() => {
+    for (const [libraryId, mediaIds] of untagged) tagUploads(libraryId, mediaIds);
+    untagged.clear();
+  }, BATCH_OVER_MS);
 }
 
 uploadsRouter.post(
@@ -104,15 +105,20 @@ uploadsRouter.post(
     if (!mediaTypeForExt(path.extname(name))) return res.status(201).json({ mediaIds: [], rejected: [name] });
 
     const dest = uploadPath(name);
+    receiving++;
+    clearTimeout(batchOver);
     try {
-      await pipeline(req, createWriteStream(dest));
-    } catch (err) {
-      await fs.unlink(dest).catch(() => {});
-      throw err;
+      await pipeline(req, createWriteStream(dest)).catch(async (err) => {
+        await fs.unlink(dest).catch(() => {});
+        throw err;
+      });
+      const id = await indexUpload(dest, name, libraryId);
+      if (id === null) return res.status(201).json({ mediaIds: [], rejected: [name] });
+      untagged.set(libraryId, [...(untagged.get(libraryId) ?? []), id]);
+      res.status(201).json({ mediaIds: [id], rejected: [] });
+    } finally {
+      receiving--;
+      tagWhenQuiet();
     }
-    const id = await indexUpload(dest, name, libraryId);
-    if (id === null) return res.status(201).json({ mediaIds: [], rejected: [name] });
-    tagUploads(libraryId, [id]);
-    res.status(201).json({ mediaIds: [id], rejected: [] });
   }),
 );

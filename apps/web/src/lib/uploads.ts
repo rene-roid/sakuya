@@ -67,6 +67,9 @@ function send(file: File, libraryId: number, onProgress: (sentBytes: number) => 
   });
 }
 
+const names = (list: string[]) =>
+  list.length > 3 ? `${list.slice(0, 3).join(', ')} and ${list.length - 3} more` : list.join(', ');
+
 /** Uploads files into a library, tracked in the upload tray. */
 export async function startUpload(
   files: FileList | File[],
@@ -83,7 +86,8 @@ export async function startUpload(
   let sentBytes = 0;
   let added = 0;
   const rejected: string[] = [];
-  const errors: string[] = [];
+  const failed: string[] = [];
+  let reason = '';
   for (const file of list) {
     const result = await send(file, library.id, (sent) =>
       update(id, { progress: Math.min(100, Math.round(((sentBytes + sent) / totalBytes) * 100)) }),
@@ -91,20 +95,20 @@ export async function startUpload(
     sentBytes += file.size;
     added += result.mediaIds?.length ?? 0;
     rejected.push(...(result.rejected ?? []));
-    if (result.error) errors.push(result.error);
+    if (result.error) {
+      failed.push(file.name);
+      reason = result.error;
+    }
   }
 
-  const ok = added > 0 && errors.length === 0;
+  const ok = added > 0 && failed.length === 0;
   update(id, { status: ok ? 'done' : 'error', progress: ok ? 100 : 0 });
-  if (rejected.length) {
-    const names =
-      rejected.length > 3 ? `${rejected.slice(0, 3).join(', ')} and ${rejected.length - 3} more` : rejected.join(', ');
-    toast(`Skipped ${names}: not a supported image or video`);
-  }
-  if (errors.length) {
-    const what = list.length === 1 ? 'Upload failed' : `${errors.length} of ${list.length} uploads failed`;
-    toast(`${what}: ${errors[0]}`);
-  }
+  // One message: the toaster shows one at a time. The names matter, because the rest did arrive.
+  const problems = [
+    rejected.length && `Skipped ${names(rejected)}: not a supported image or video`,
+    failed.length && `Upload failed for ${names(failed)}: ${reason}`,
+  ].filter(Boolean);
+  if (problems.length) toast(problems.join('. '));
   if (added > 0) {
     queryClient.invalidateQueries({ queryKey: ['media'] });
     queryClient.invalidateQueries({ queryKey: ['dashboard'] });
