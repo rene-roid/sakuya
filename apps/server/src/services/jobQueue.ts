@@ -153,7 +153,7 @@ export async function eachWithProgress<T>(
       }
       done++;
       // Held back rather than dropped, so the count is right while a long item runs.
-      timer ??= setTimeout(report, reportedAt + PROGRESS_EVERY_MS - Date.now());
+      timer ??= setTimeout(report, Math.max(0, reportedAt + PROGRESS_EVERY_MS - Date.now()));
     }
   };
   await Promise.all(Array.from({ length: workers }, work));
