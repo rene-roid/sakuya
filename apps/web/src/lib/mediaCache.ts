@@ -14,12 +14,25 @@ function patchList<T extends Media>(items: T[], id: number, patch: Partial<Media
 }
 
 function patchPages(
-  data: InfiniteData<MediaListResponse> | undefined,
+  data: InfiniteData<MediaListResponse>,
   id: number,
   patch: Partial<Media>,
-): InfiniteData<MediaListResponse> | undefined {
-  if (!data?.pages) return data;
+): InfiniteData<MediaListResponse> {
+  if (!data.pages) return data;
   return { ...data, pages: data.pages.map((page) => ({ ...page, items: patchList(page.items, id, patch) })) };
+}
+
+/**
+ * Change what is cached under a key without making it look freshly fetched: setQueriesData would mark
+ * every list as new, so one waiting to be refetched when next opened would show without its changes.
+ */
+function editCached<T>(queryClient: QueryClient, key: string, edit: (data: T) => T): void {
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: [key] })) {
+    const { data, dataUpdatedAt, isInvalidated } = query.state;
+    if (data === undefined) continue;
+    queryClient.setQueryData(query.queryKey, edit(data as T), { updatedAt: dataUpdatedAt });
+    if (isInvalidated) query.invalidate();
+  }
 }
 
 /**
@@ -31,36 +44,32 @@ function patchPages(
  */
 export function patchCachedMedia(queryClient: QueryClient, id: number, patch: Partial<Media>): void {
   for (const key of ['media', 'discover', 'character-media']) {
-    queryClient.setQueriesData<InfiniteData<MediaListResponse>>({ queryKey: [key] }, (data) =>
-      patchPages(data, id, patch),
-    );
+    editCached<InfiniteData<MediaListResponse>>(queryClient, key, (data) => patchPages(data, id, patch));
   }
-  queryClient.setQueriesData<DashboardResponse>({ queryKey: ['dashboard'] }, (data) =>
-    data
-      ? {
-          ...data,
-          continueWatching: patchList(data.continueWatching, id, patch),
-          recentlyViewed: patchList(data.recentlyViewed, id, patch),
-          recentlyAdded: patchList(data.recentlyAdded, id, patch),
-        }
-      : data,
-  );
-  queryClient.setQueriesData<DiscoverShelvesResponse>({ queryKey: ['discover-shelves'] }, (data) =>
-    data ? { shelves: data.shelves.map((s) => ({ ...s, items: patchList(s.items, id, patch) })) } : data,
-  );
-  queryClient.setQueriesData<DiscoverLikeResponse>({ queryKey: ['discover-like'] }, (data) =>
-    data ? { ...data, items: patchList(data.items, id, patch) } : data,
-  );
-  queryClient.setQueriesData<SimilarResponse>({ queryKey: ['similar'] }, (data) =>
-    data ? { duplicates: patchList(data.duplicates, id, patch), similar: patchList(data.similar, id, patch) } : data,
-  );
+  editCached<DashboardResponse>(queryClient, 'dashboard', (data) => ({
+    ...data,
+    continueWatching: patchList(data.continueWatching, id, patch),
+    recentlyViewed: patchList(data.recentlyViewed, id, patch),
+    recentlyAdded: patchList(data.recentlyAdded, id, patch),
+  }));
+  editCached<DiscoverShelvesResponse>(queryClient, 'discover-shelves', (data) => ({
+    shelves: data.shelves.map((s) => ({ ...s, items: patchList(s.items, id, patch) })),
+  }));
+  editCached<DiscoverLikeResponse>(queryClient, 'discover-like', (data) => ({
+    ...data,
+    items: patchList(data.items, id, patch),
+  }));
+  editCached<SimilarResponse>(queryClient, 'similar', (data) => ({
+    duplicates: patchList(data.duplicates, id, patch),
+    similar: patchList(data.similar, id, patch),
+  }));
 }
 
 /** Take one deleted item out of every cached media list, instead of refetching each loaded page. */
 export function removeCachedMedia(queryClient: QueryClient, id: number): void {
   for (const key of ['media', 'discover']) {
-    queryClient.setQueriesData<InfiniteData<MediaListResponse>>({ queryKey: [key] }, (data) => {
-      if (!data?.pages?.some((page) => page.items.some((m) => m.id === id))) return data;
+    editCached<InfiniteData<MediaListResponse>>(queryClient, key, (data) => {
+      if (!data.pages?.some((page) => page.items.some((m) => m.id === id))) return data;
       return {
         ...data,
         pages: data.pages.map((page) => ({
@@ -78,6 +87,8 @@ export function removeCachedMedia(queryClient: QueryClient, id: number): void {
 /** Refetch only the media lists whose filters match: a change that adds, removes or reorders their rows. */
 export function refetchMediaLists(queryClient: QueryClient, affected: (filters: MediaFilters) => boolean): void {
   queryClient.invalidateQueries({
-    predicate: ({ queryKey }) => queryKey[0] === 'media' && !!queryKey[1] && affected(queryKey[1] as MediaFilters),
+    // The cover picker keeps its list under a name instead of filters.
+    predicate: ({ queryKey: [root, filters] }) =>
+      root === 'media' && typeof filters === 'object' && affected(filters as MediaFilters),
   });
 }

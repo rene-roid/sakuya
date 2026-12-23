@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Heart, X } from 'lucide-react';
 import type { Media } from '@sakuya/shared';
-import { api, thumbUrl, libraryCoverUrl } from '../lib/api';
+import { api, mediaThumbUrl, thumbUrl, libraryCoverUrl } from '../lib/api';
 import { WideCard } from '../components/MediaCard';
 import { MediaViewer } from '../components/LazyMediaViewer';
 import { toast } from '../components/Toast';
@@ -237,7 +237,7 @@ function Hero({
             className={`floaty pointer-events-none absolute hidden overflow-hidden rounded-media border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_16px_32px_rgba(0,0,0,0.5)] lg:block ${slot.className}`}
             style={{ '--r': slot.r, animationDelay: slot.delay } as CSSProperties}
           >
-            <img src={thumbUrl(item.id)} alt="" className="h-full w-full object-cover" />
+            <img src={mediaThumbUrl(item)} alt="" className="h-full w-full object-cover" />
           </div>
         );
       })}

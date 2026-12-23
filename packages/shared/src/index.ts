@@ -130,6 +130,8 @@ export interface Media {
   durationSeconds: number | null;
   /** A video's hover-scrub sprite, once one has been generated. */
   sprite?: VideoSprite;
+  /** When its thumbnail was last made; null for one made before this was recorded. */
+  thumbAt: number | null;
   createdAt: number;
   indexedAt: number | null;
   taggedAt: number | null;

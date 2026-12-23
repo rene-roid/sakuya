@@ -31,6 +31,7 @@ export interface MediaSqlRow {
   duration_seconds: number | null;
   sprite_frames?: number | null;
   sprite_at?: number | null;
+  thumb_at?: number | null;
   content_hash: string | null;
   created_at: number;
   indexed_at: number | null;
@@ -74,6 +75,7 @@ export function rowToMedia(row: MediaSqlRow): Media {
             version: row.sprite_at,
           }
         : undefined,
+    thumbAt: row.thumb_at ?? null,
     createdAt: row.created_at,
     indexedAt: row.indexed_at,
     taggedAt: row.tagged_at,

@@ -2,6 +2,7 @@ import { createContext, useContext, useRef, useState, type ReactNode } from 'rea
 import { useQueryClient } from '@tanstack/react-query';
 import type { DownloadItem, Job, JobType } from '@sakuya/shared';
 import { toast } from '../components/Toast';
+import { refetchMediaLists } from '../lib/mediaCache';
 import { useEventSource } from './useEventSource';
 
 /** The cached queries a finished job makes stale. Refetching media reloads every page scrolled so far. */
@@ -31,12 +32,16 @@ export function JobsProvider({ children }: { children: ReactNode }) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const queryClient = useQueryClient();
   const knownStatus = useRef(new Map<number, string>());
-  const connected = useRef(false);
+  // Whether the page may have loaded something before the stream's next snapshot. The first one comes right
+  // after the page loads, unless the tab was opened in the background.
+  const catchUp = useRef(document.hidden);
 
   const refetchAfter = (finished: Job[]) => {
     // Collected first: several jobs finish together, and refetching a list twice cancels the first try.
     const keys = new Set(finished.flatMap(({ type }) => staleKeys(type)));
     for (const key of keys) queryClient.invalidateQueries({ queryKey: [key] });
+    // Search by description also says whether it can run: the model is there, and files are indexed.
+    if (keys.has('semantic-status') && !keys.has('media')) refetchMediaLists(queryClient, (f) => !!f.describe);
   };
 
   useEventSource('/api/jobs/stream', (data) => {
@@ -44,10 +49,8 @@ export function JobsProvider({ children }: { children: ReactNode }) {
       const all: Job[] = data.jobs;
       setJobs(all);
       const known = knownStatus.current;
-      // On the first connect everything on the page is new anyway. Later ones follow a hidden tab or a
-      // lost connection, so refetch what changed meanwhile.
-      if (connected.current) refetchAfter(all.filter((job) => job.status === 'done' && known.get(job.id) !== 'done'));
-      connected.current = true;
+      if (catchUp.current) refetchAfter(all.filter((job) => job.status === 'done' && known.get(job.id) !== 'done'));
+      catchUp.current = true;
       for (const job of all) known.set(job.id, job.status);
       return;
     }

@@ -53,9 +53,5 @@ services:
     restart: unless-stopped
     depends_on:
       - server
-    volumes:
-      # nginx serves thumbnails straight off disk (see docker/nginx.conf),
-      # so it needs the same data dir mounted as the server container.
-      - ./apps/server/data:/data:ro
     ports:
       - "8080:80"

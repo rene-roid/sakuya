@@ -1,5 +1,6 @@
-import { lazy, Suspense, useEffect } from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Suspense, useEffect } from 'react';
+import { Routes, Route, useLocation } from 'react-router-dom';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Navbar } from './components/Navbar';
 import { UiStylePicker } from './components/UiStylePicker';
 import { UpdateToast } from './components/UpdateToast';
@@ -11,6 +12,7 @@ import { useSettings } from './hooks/useSettings';
 import { JobsProvider } from './hooks/useJobs';
 import { Dashboard } from './routes/Dashboard';
 import { SEEN_RELEASE } from './lib/latestRelease';
+import { lazyChunk } from './lib/lazyChunk';
 
 /** Each page is its own chunk, so opening one doesn't download the others first. */
 const pages = {
@@ -26,18 +28,18 @@ const pages = {
   downloader: () => import('./routes/downloader/DownloaderPage').then((m) => ({ default: m.DownloaderPage })),
   settings: () => import('./routes/settings').then((m) => ({ default: m.Settings })),
 };
-const Explore = lazy(pages.explore);
-const Discover = lazy(pages.discover);
-const Boards = lazy(pages.boards);
-const BoardView = lazy(pages.board);
-const LibraryView = lazy(pages.library);
-const Duplicates = lazy(pages.duplicates);
-const Trash = lazy(pages.trash);
-const Characters = lazy(pages.characters);
-const Character = lazy(pages.character);
-const DownloaderPage = lazy(pages.downloader);
-const Settings = lazy(pages.settings);
-const ReleaseNotesDialog = lazy(() =>
+const Explore = lazyChunk(pages.explore);
+const Discover = lazyChunk(pages.discover);
+const Boards = lazyChunk(pages.boards);
+const BoardView = lazyChunk(pages.board);
+const LibraryView = lazyChunk(pages.library);
+const Duplicates = lazyChunk(pages.duplicates);
+const Trash = lazyChunk(pages.trash);
+const Characters = lazyChunk(pages.characters);
+const Character = lazyChunk(pages.character);
+const DownloaderPage = lazyChunk(pages.downloader);
+const Settings = lazyChunk(pages.settings);
+const ReleaseNotesDialog = lazyChunk(() =>
   import('./components/ReleaseNotesDialog').then((m) => ({ default: m.ReleaseNotesDialog })),
 );
 
@@ -49,9 +51,24 @@ if (Object.hasOwn(pages, landing)) pages[landing as keyof typeof pages]().catch(
 /** How long the landing page has the network to itself before the other pages are fetched. */
 const PRELOAD_AFTER_MS = 1500;
 
+function PageError() {
+  return (
+    <div role="alert" className="flex flex-col items-center gap-3 px-6 py-24 text-center text-sm text-zinc-400">
+      This page could not be shown.
+      <button
+        className="cursor-pointer rounded-lg bg-white/5 px-4 py-2 text-zinc-100 hover:bg-white/10"
+        onClick={() => window.location.reload()}
+      >
+        Reload
+      </button>
+    </div>
+  );
+}
+
 export function App() {
   const { loading, enabled, unlocked } = useAuth();
   const settings = useSettings(unlocked);
+  const { pathname } = useLocation();
 
   useEffect(() => {
     if (settings?.accent_color) {
@@ -89,30 +106,34 @@ export function App() {
             <UiStylePicker current={settings.ui_style} />
           ) : (
             localStorage.getItem(SEEN_RELEASE) !== __APP_VERSION__ && (
-              <Suspense>
-                <ReleaseNotesDialog />
-              </Suspense>
+              <ErrorBoundary fallback={null}>
+                <Suspense>
+                  <ReleaseNotesDialog />
+                </Suspense>
+              </ErrorBoundary>
             )
           ))}
         <UpdateToast />
         <UploadTray />
         <Navbar />
-        <Suspense>
-          <Routes>
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/explore" element={<Explore />} />
-            <Route path="/discover" element={<Discover />} />
-            <Route path="/boards" element={<Boards />} />
-            <Route path="/boards/:id" element={<BoardView />} />
-            <Route path="/library/:id" element={<LibraryView />} />
-            <Route path="/duplicates" element={<Duplicates />} />
-            <Route path="/trash" element={<Trash />} />
-            <Route path="/characters" element={<Characters />} />
-            <Route path="/characters/:id" element={<Character />} />
-            <Route path="/downloader" element={<DownloaderPage />} />
-            <Route path="/settings" element={<Settings />} />
-          </Routes>
-        </Suspense>
+        <ErrorBoundary resetKey={pathname} fallback={<PageError />}>
+          <Suspense>
+            <Routes>
+              <Route path="/" element={<Dashboard />} />
+              <Route path="/explore" element={<Explore />} />
+              <Route path="/discover" element={<Discover />} />
+              <Route path="/boards" element={<Boards />} />
+              <Route path="/boards/:id" element={<BoardView />} />
+              <Route path="/library/:id" element={<LibraryView />} />
+              <Route path="/duplicates" element={<Duplicates />} />
+              <Route path="/trash" element={<Trash />} />
+              <Route path="/characters" element={<Characters />} />
+              <Route path="/characters/:id" element={<Character />} />
+              <Route path="/downloader" element={<DownloaderPage />} />
+              <Route path="/settings" element={<Settings />} />
+            </Routes>
+          </Suspense>
+        </ErrorBoundary>
       </div>
     </JobsProvider>
   );

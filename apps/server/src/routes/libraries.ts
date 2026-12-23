@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { eq, and, asc, ne } from 'drizzle-orm';
 import { db, sqlite, schema } from '../db';
-import { wrap, intParam, readFormData } from '../lib/http';
+import { wrap, intParam, readFormData, sendPrivate } from '../lib/http';
 import { enqueueScanJob } from '../services/scanner';
 import { scheduleAll } from '../services/jobScheduler';
 import { removeMediaRows } from '../services/mediaRemoval';
@@ -225,11 +225,8 @@ librariesRouter.get(
     }
     // Sandboxed and unsniffed, so a cover uploaded before only images were accepted (an .html or
     // .svg) can't run script on the app's origin if opened directly. <img> tags are unaffected.
-    res.sendFile(row.customImagePath, {
-      cacheControl: true,
-      maxAge: '1h',
-      headers: { 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox' },
-    });
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox' });
+    sendPrivate(res, row.customImagePath, 'max-age=3600');
   }),
 );
 

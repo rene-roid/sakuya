@@ -14,6 +14,15 @@ export function intParam(value: string): number {
   return n;
 }
 
+/**
+ * Send a file with the given Cache-Control directives, for the browser only: everything under /api is
+ * behind the login, so a shared cache in front of the server must not keep a copy.
+ */
+export function sendPrivate(res: Response, file: string, cacheControl: string): void {
+  res.set('Cache-Control', `private, ${cacheControl}`);
+  res.sendFile(file, { cacheControl: false });
+}
+
 /** Opaque pagination cursor: the sort key and tiebreakers of the last row served. */
 export function encodeCursor(parts: unknown[]): string {
   return Buffer.from(JSON.stringify(parts)).toString('base64url');

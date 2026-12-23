@@ -9,8 +9,6 @@ import { setUnauthorizedHandler } from './lib/api';
 import { applyUiStyle, storedUiStyle } from './hooks/useUiStyle';
 import './index.css';
 
-const CHUNK_RELOAD = 'sakuya:chunk-reload';
-
 applyUiStyle(storedUiStyle());
 
 const queryClient = new QueryClient({
@@ -30,15 +28,6 @@ const queryClient = new QueryClient({
 
 setUnauthorizedHandler(() => {
   queryClient.setQueryData<AuthStatus>(['auth-status'], (old) => (old ? { ...old, unlocked: false } : old));
-});
-
-// An update replaces the hashed page chunks, so a tab opened before it asks for one that is gone.
-// Reloading picks up the new build; at most once a minute, so a chunk that stays missing can't loop.
-window.addEventListener('vite:preloadError', () => {
-  const last = Number(sessionStorage.getItem(CHUNK_RELOAD));
-  if (Date.now() - last < 60_000) return;
-  sessionStorage.setItem(CHUNK_RELOAD, String(Date.now()));
-  window.location.reload();
 });
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

@@ -17,7 +17,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import type { Board, Media, MediaTag, TagCategory } from '@sakuya/shared';
-import { api, fileUrl, thumbUrl } from '../lib/api';
+import { api, fileUrl, mediaThumbUrl } from '../lib/api';
 import { CATEGORIES, categoryLabel, formatBytes, formatDuration, timeAgo } from '../lib/format';
 import { patchCachedMedia, refetchMediaLists, removeCachedMedia } from '../lib/mediaCache';
 import { TRASH_DAYS } from '../lib/trash';
@@ -130,6 +130,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
   const completedRef = useRef(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  const [loadedId, setLoadedId] = useState<number | null>(null);
   const [showCharacters, toggleCharacters] = useCharacterBoxesToggle();
   // Watch-time tracking: accumulates real seconds played between flushes (see saveProgress).
   const lastPlayedTime = useRef(0);
@@ -393,9 +394,10 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
   });
 
   const deleteMutation = useMutation({
-    mutationFn: () => api.deleteMedia(item.id),
-    onSuccess: () => {
-      removeCachedMedia(queryClient, item.id);
+    // The id is passed in: an arrow key can move on to the next item before the reply.
+    mutationFn: (id: number) => api.deleteMedia(id),
+    onSuccess: (_reply, id) => {
+      removeCachedMedia(queryClient, id);
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['trash'] });
       toast('Moved to Trash');
@@ -485,13 +487,13 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
                     width: size.width,
                     height: size.height,
                     background:
-                      settings?.thumbnail_cache_enabled !== '0'
-                        ? `url(${thumbUrl(item.id)}) center / 100% 100% no-repeat`
+                      settings?.thumbnail_cache_enabled !== '0' && loadedId !== item.id
+                        ? `url(${mediaThumbUrl(item)}) center / 100% 100% no-repeat`
                         : undefined,
                   }
                 : undefined
             }
-            onLoad={(e) => (e.currentTarget.style.background = 'none')}
+            onLoad={() => setLoadedId(item.id)}
             className="max-h-[95%] max-w-[98%] rounded-xl object-contain shadow-[0_20px_60px_rgba(0,0,0,0.6)] sm:max-h-[85%] sm:max-w-[92%]"
           />
         )}
@@ -670,7 +672,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
           confirmLabel="Move to Trash"
           body={`"${displayName}" moves to the Trash with its tags, like and boards. You can restore it from Settings › Storage for ${TRASH_DAYS} days.`}
           onCancel={() => setShowDeleteConfirm(false)}
-          onConfirm={() => deleteMutation.mutate()}
+          onConfirm={() => deleteMutation.mutate(item.id)}
         />
       )}
     </div>
@@ -972,7 +974,7 @@ function Section({
         {ordered.map((m) => (
           <img
             key={m.id}
-            src={thumbUrl(m.id)}
+            src={mediaThumbUrl(m)}
             alt={m.filename}
             title={m.filename}
             onClick={() => onPick(m)}

@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams, type NavigateOptions } from 'react-
 import { useQuery } from '@tanstack/react-query';
 import { Sparkles, ListChecks, ChevronLeft, Shuffle } from 'lucide-react';
 import type { DiscoverShelf, Media } from '@sakuya/shared';
-import { api, thumbUrl } from '../lib/api';
+import { api, mediaThumbUrl } from '../lib/api';
 import { useDiscoverInfinite } from '../hooks/useMedia';
 import { useSelection } from '../hooks/useSelection';
 import { MediaGrid } from '../components/MediaGrid';
@@ -271,7 +271,7 @@ function MoreLikeThis({ id }: { id: number }) {
         </button>
         {data && (
           <img
-            src={thumbUrl(data.source.id)}
+            src={mediaThumbUrl(data.source)}
             alt=""
             className="h-10 w-10 flex-none cursor-pointer rounded-media border border-line object-cover"
             onClick={() => setViewerId(data.source.id)}

@@ -1,9 +1,8 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import sharp from 'sharp';
-import { eq } from 'drizzle-orm';
 import { THUMBS_DIR } from '../lib/config';
-import { db, schema } from '../db';
+import { db, sqlite, schema } from '../db';
 import { enqueueJob, eachWithProgress, FILE_WORKERS, type JobHandle } from './jobQueue';
 import { mediaRowsByIds, type MediaRow } from '../lib/mediaByIds';
 import { run, FFMPEG_PATH } from '../lib/run';
@@ -51,11 +50,14 @@ async function generateVideoThumbnail(sourcePath: string, dest: string, duration
 }
 
 const inFlight = new Map<number, Promise<string>>();
+const thumbnailWritten = sqlite.prepare('UPDATE media SET thumbnail_path = ?, thumb_at = ? WHERE id = ?');
 
 /**
  * Concurrent calls for one media id share a single generation. A grid and a dashboard row asking
  * for the same missing thumbnail used to start two encoders writing the same file, and whichever
  * request finished first could send the other's half-written output.
+ *
+ * The media row records where the thumbnail is and when it was made.
  *
  * Output goes to a temp name and is renamed into place, so a request serving the thumbnail
  * mid-regeneration sends the old file or the new one, never a truncated mix.
@@ -75,6 +77,7 @@ export function generateThumbnail(
       if (type === 'video') await generateVideoThumbnail(sourcePath, tmp, durationSeconds);
       else await generateImageThumbnail(sourcePath, tmp);
       await fs.promises.rename(tmp, dest);
+      thumbnailWritten.run(dest, Date.now(), mediaId);
       return dest;
     } catch (err) {
       await fs.promises.rm(tmp, { force: true });
@@ -102,7 +105,6 @@ function regenerateJob(label: string, rows: (typeof schema.media.$inferSelect)[]
       async (row) => {
         if (!fs.existsSync(row.path)) return;
         await generateThumbnail(row.path, row.id, row.type, row.durationSeconds ?? null);
-        db.update(schema.media).set({ thumbnailPath: thumbPathFor(row.id) }).where(eq(schema.media.id, row.id)).run();
         if (row.type === 'video' && thumbnailCacheEnabled()) {
           const mine = previews.then(() => generateSprite(row));
           previews = mine.catch(() => {});

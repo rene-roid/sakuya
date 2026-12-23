@@ -241,7 +241,8 @@ macOS, `xdg-open <dir>` on Linux). Response: `{ ok: true }`.
 
 ### `GET /api/media/:id/thumbnail`
 Serve (generating on first request) the media's thumbnail image. If the thumbnail cache is
-disabled and the media is an image, serves the original file instead.
+disabled and the media is an image, serves the original file instead. With `?v=<thumbAt>` (the
+item's `thumbAt`, `0` when null) the browser may keep it for good; without it, it asks again each time.
 
 ### `POST /api/media/:id/thumbnail/regenerate`
 Force-regenerate the thumbnail (and a video's sprite). Response: `{ ok: true }`.

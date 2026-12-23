@@ -210,8 +210,7 @@ export async function indexFile(
   }
 
   try {
-    const thumb = await generateThumbnail(filePath, mediaId, type, probe.durationSeconds);
-    db.update(schema.media).set({ thumbnailPath: thumb }).where(eq(schema.media.id, mediaId)).run();
+    await generateThumbnail(filePath, mediaId, type, probe.durationSeconds);
   } catch (err) {
     console.error(`thumbnail failed for ${filePath}:`, err);
   }

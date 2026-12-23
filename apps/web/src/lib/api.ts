@@ -417,6 +417,9 @@ export const api = {
 export const fileUrl = (id: number) => `/api/media/${id}/file`;
 export const thumbUrl = (id: number, cacheBust?: number) =>
   cacheBust ? `/api/media/${id}/thumbnail?v=${cacheBust}` : `/api/media/${id}/thumbnail`;
+/** For an item from a list: the version lets the browser keep the picture until it is regenerated. */
+export const mediaThumbUrl = (item: Pick<Media, 'id' | 'thumbAt'>) =>
+  `/api/media/${item.id}/thumbnail?v=${item.thumbAt ?? 0}`;
 export const spriteUrl = (id: number, version?: number) =>
   version ? `/api/media/${id}/sprite?v=${version}` : `/api/media/${id}/sprite`;
 export const libraryCoverUrl = (id: number, cacheBust?: number) =>
