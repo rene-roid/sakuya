@@ -6,7 +6,7 @@ import { MODEL_PATH, MODEL_TAGS_PATH, modelRepoBase, MODEL_REGISTRY } from '../l
 import { confidenceThresholds, getSetting, setSetting, type TagThresholds } from '../lib/settings';
 import { thumbPathFor } from './thumbnailer';
 import { distinctFrames, frameSignature, frameTimes, withVideoFrames } from './videoFrames';
-import { enqueueJob, eachWithProgress, type JobHandle } from './jobQueue';
+import { enqueueJob, eachWithProgress, FILE_WORKERS, type JobHandle } from './jobQueue';
 import { computeDHash } from './perceptualHash';
 import { bumpTasteVersion } from '../lib/tasteVersion';
 import { phashColumns } from '../lib/phashBands';
@@ -339,7 +339,6 @@ export async function runTagJob(job: JobHandle, mediaIds: number[]): Promise<str
     (done, total) => `Tagged ${done}/${total} files…`,
     (id) => `tagging failed for media ${id}:`,
     tagOneMedia,
-    1,
   );
   const tagged = mediaIds.length - errors;
   return `Completed. ${tagged} files tagged${errors ? `, ${errors} errors` : ''}.`;
@@ -368,6 +367,7 @@ export async function runHashJob(job: JobHandle, mediaIds: number[]): Promise<st
       db.update(schema.media).set(phashColumns(hash)).where(eq(schema.media.id, id)).run();
       hashed++;
     },
+    FILE_WORKERS,
   );
   return `Completed. ${hashed} hashed${errors ? `, ${errors} errors` : ''}.`;
 }

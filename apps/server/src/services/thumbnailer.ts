@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { eq } from 'drizzle-orm';
 import { THUMBS_DIR } from '../lib/config';
 import { db, schema } from '../db';
-import { enqueueJob, eachWithProgress, type JobHandle } from './jobQueue';
+import { enqueueJob, eachWithProgress, FILE_WORKERS, type JobHandle } from './jobQueue';
 import { mediaRowsByIds, type MediaRow } from '../lib/mediaByIds';
 import { run, FFMPEG_PATH } from '../lib/run';
 import { thumbnailCacheEnabled } from '../lib/settings';
@@ -104,6 +104,7 @@ function regenerateJob(label: string, rows: (typeof schema.media.$inferSelect)[]
         if (row.type === 'video' && thumbnailCacheEnabled()) await generateSprite(row);
         regenerated++;
       },
+      FILE_WORKERS,
     );
     return `Completed. ${regenerated} regenerated${errors ? `, ${errors} errors` : ''}.`;
   }, libraryId);

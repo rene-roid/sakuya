@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import ffprobeStatic from 'ffprobe-static';
 import { eq, and } from 'drizzle-orm';
-import { db, schema } from '../db';
+import { db, sqlite, schema } from '../db';
 import { IMAGE_EXTS, VIDEO_EXTS } from '../lib/config';
 import { gifsAsVideos } from '../lib/settings';
 import { generateThumbnail } from './thumbnailer';
@@ -12,7 +12,7 @@ import { removeSprite } from './videoSprite';
 import { transcodePathFor } from './transcoder';
 import { removeMediaRows } from './mediaRemoval';
 import { isUnder } from '../lib/paths';
-import { enqueueJob, eachWithProgress, type JobHandle } from './jobQueue';
+import { enqueueJob, eachWithProgress, FILE_WORKERS, type JobHandle } from './jobQueue';
 import { dispatchAfterScan } from './jobScheduler';
 import { tryConvertUgoiraZip } from './ugoira';
 import { computeDHash } from './perceptualHash';
@@ -147,6 +147,7 @@ export async function indexFile(
   filePath: string,
   libraryId: number,
   source: 'folder' | 'upload',
+  createdAt = Date.now(),
 ): Promise<number | null> {
   const type = mediaTypeForExt(path.extname(filePath));
   if (!type) return null;
@@ -207,7 +208,7 @@ export async function indexFile(
     }
     mediaId = existing.id;
   } else {
-    const row = db.insert(schema.media).values({ ...values, createdAt: now }).returning().get();
+    const row = db.insert(schema.media).values({ ...values, createdAt }).returning().get();
     mediaId = row.id;
   }
 
@@ -348,18 +349,40 @@ export function enqueueScanJob(libraryId: number) {
       const files = [...new Set(found)];
       job.update({ total: files.length, log: `Found ${files.length} files, indexing…` });
 
+      // Read once up front, so a rescan costs one stat per unchanged file instead of a query each.
+      const known = new Map(
+        (
+          sqlite.query('SELECT path, mtime, size_bytes AS size FROM media WHERE library_id = ?').all(libraryId) as {
+            path: string;
+            mtime: number | null;
+            size: number;
+          }[]
+        ).map((row) => [row.path, row]),
+      );
+      const unchanged = async (file: string) => {
+        const row = known.get(file);
+        const stat = row && (await fs.stat(file).catch(() => null));
+        return !!stat && row.mtime === Math.round(stat.mtimeMs) && row.size === stat.size;
+      };
+      // Files are indexed side by side, so whichever finishes first is inserted first. A time taken
+      // when a file's turn starts keeps "Recent" in the order the folder listed them.
+      let lastAdded = 0;
+
       const errors = await eachWithProgress(
         job,
         files,
         (done, total) => `Indexing ${done}/${total} files…`,
         (file) => `index failed for ${file}:`,
         async (file) => {
-          if ((await indexFile(file, libraryId, 'folder')) !== null) indexed++;
+          if (!known.has(file)) lastAdded = Math.max(lastAdded + 1, Date.now());
+          const addedAt = lastAdded;
+          if (!(await unchanged(file)) && (await indexFile(file, libraryId, 'folder', addedAt)) !== null) indexed++;
           else skipped++;
           // Also for unchanged files: a sidecar can appear or change next to a file indexed earlier.
           const sidecar = sidecarFor(file, jsonFiles);
           if (sidecar && !(await syncSidecar(file, sidecar, sidecarTags))) badSidecars++;
         },
+        FILE_WORKERS,
       );
       refreshUsageCounts([...sidecarTags]);
 

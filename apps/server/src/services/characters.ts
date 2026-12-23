@@ -260,7 +260,6 @@ export async function runCharacterJob(job: JobHandle, mediaIds: number[]): Promi
         pending = [];
       }
     },
-    1,
   );
   clusterDetections(pending, cluster);
   pruneEmptyCharacters();

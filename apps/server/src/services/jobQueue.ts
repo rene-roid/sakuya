@@ -1,7 +1,9 @@
 import { EventEmitter } from 'node:events';
+import os from 'node:os';
 import { eq, desc } from 'drizzle-orm';
 import { db, schema } from '../db';
 import { LIMITS } from '../lib/config';
+import { trimNativeHeap } from '../lib/modelSession';
 import type { Job, JobType } from '@sakuya/shared';
 
 export const jobEvents = new EventEmitter();
@@ -70,6 +72,8 @@ function pump() {
         running--;
         if (next.key) runningKeys.delete(next.key);
         pump();
+        // Image decoding leaves tens of MB in the C heap that nothing uses again until the next job.
+        if (!running) void trimNativeHeap();
       });
   }
 }
@@ -108,8 +112,17 @@ export function listJobs(limit = 50): Job[] {
 }
 
 /**
- * Run `fn` over every item, logging and counting failures rather than aborting on the first one,
- * with a progress update every `every` items. Resolves with the number of failures.
+ * How many files a job may decode at once. Half the cores, so browsing stays quick during a scan, and
+ * at most four, since each one holds a decoded image in memory.
+ */
+export const FILE_WORKERS = Math.max(1, Math.min(4, Math.floor((LIMITS.maxCpus ?? os.availableParallelism()) / 2)));
+
+/** Each progress update is a database write plus a message to every open tab. */
+const PROGRESS_EVERY_MS = 250;
+
+/**
+ * Run `fn` over every item, `workers` at a time, logging and counting failures rather than aborting
+ * on the first one. Items start in order. Resolves with the number of failures.
  */
 export async function eachWithProgress<T>(
   job: JobHandle,
@@ -117,19 +130,28 @@ export async function eachWithProgress<T>(
   progressLog: (done: number, total: number) => string,
   failMsg: (item: T) => string,
   fn: (item: T) => Promise<unknown>,
-  every = 5,
+  workers = 1,
 ): Promise<number> {
   let errors = 0;
-  for (let i = 0; i < items.length; i++) {
-    try {
-      await fn(items[i]);
-    } catch (err) {
-      errors++;
-      console.error(failMsg(items[i]), err);
+  let next = 0;
+  let done = 0;
+  let reportedAt = 0;
+  const work = async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      try {
+        await fn(item);
+      } catch (err) {
+        errors++;
+        console.error(failMsg(item), err);
+      }
+      done++;
+      if (done === items.length || Date.now() - reportedAt >= PROGRESS_EVERY_MS) {
+        reportedAt = Date.now();
+        job.update({ progress: done, log: progressLog(done, items.length) });
+      }
     }
-    if (i % every === 0 || i === items.length - 1) {
-      job.update({ progress: i + 1, log: progressLog(i + 1, items.length) });
-    }
-  }
+  };
+  await Promise.all(Array.from({ length: workers }, work));
   return errors;
 }

@@ -230,3 +230,29 @@ test('a library deleted mid-scan gets no rows back from that scan', async () => 
   });
   expect(left).toBe(0);
 });
+
+test('files indexed side by side keep the order the folder lists them in', async () => {
+  const dir = path.join(dataDir, 'ordered');
+  fs.mkdirSync(dir);
+  // Every fourth image is large, so it finishes after the ones that start behind it.
+  await Promise.all(
+    Array.from({ length: 16 }, (_, i) => {
+      const side = i % 4 === 0 ? 2500 : 8;
+      return sharp({ create: { width: side, height: side, channels: 3, background: '#123456' } })
+        .png()
+        .toFile(path.join(dir, `${i}.png`));
+    }),
+  );
+  const ordered = db.insert(schema.libraries).values({ name: 'ordered', createdAt: 1 }).returning().get();
+  db.insert(schema.folders).values({ libraryId: ordered.id, path: dir, createdAt: 1 }).run();
+
+  expect((await scan(ordered.id)).log).toContain('16 indexed, 0 unchanged, 0 removed');
+  const added = db
+    .select()
+    .from(schema.media)
+    .where(eq(schema.media.libraryId, ordered.id))
+    .orderBy(schema.media.createdAt)
+    .all();
+  expect(added.map((row) => row.filename)).toEqual(fs.readdirSync(dir));
+  expect((await scan(ordered.id)).log).toContain('0 indexed, 16 unchanged, 0 removed');
+});
