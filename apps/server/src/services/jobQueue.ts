@@ -136,6 +136,12 @@ export async function eachWithProgress<T>(
   let next = 0;
   let done = 0;
   let reportedAt = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const report = () => {
+    timer = undefined;
+    reportedAt = Date.now();
+    job.update({ progress: done, log: progressLog(done, items.length) });
+  };
   const work = async () => {
     while (next < items.length) {
       const item = items[next++];
@@ -146,12 +152,12 @@ export async function eachWithProgress<T>(
         console.error(failMsg(item), err);
       }
       done++;
-      if (done === items.length || Date.now() - reportedAt >= PROGRESS_EVERY_MS) {
-        reportedAt = Date.now();
-        job.update({ progress: done, log: progressLog(done, items.length) });
-      }
+      // Held back rather than dropped, so the count is right while a long item runs.
+      timer ??= setTimeout(report, reportedAt + PROGRESS_EVERY_MS - Date.now());
     }
   };
   await Promise.all(Array.from({ length: workers }, work));
+  clearTimeout(timer);
+  if (items.length) report();
   return errors;
 }

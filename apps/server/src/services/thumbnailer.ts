@@ -92,6 +92,8 @@ function regenerateJob(label: string, rows: (typeof schema.media.$inferSelect)[]
   return enqueueJob('thumbnail', label, async (job: JobHandle) => {
     job.update({ total: rows.length, log: `Regenerating ${rows.length} thumbnails…` });
     let regenerated = 0;
+    // One preview at a time: they share a few slots with the cards someone is hovering right now.
+    let previews: Promise<unknown> = Promise.resolve();
     const errors = await eachWithProgress(
       job,
       rows,
@@ -101,7 +103,11 @@ function regenerateJob(label: string, rows: (typeof schema.media.$inferSelect)[]
         if (!fs.existsSync(row.path)) return;
         await generateThumbnail(row.path, row.id, row.type, row.durationSeconds ?? null);
         db.update(schema.media).set({ thumbnailPath: thumbPathFor(row.id) }).where(eq(schema.media.id, row.id)).run();
-        if (row.type === 'video' && thumbnailCacheEnabled()) await generateSprite(row);
+        if (row.type === 'video' && thumbnailCacheEnabled()) {
+          const mine = previews.then(() => generateSprite(row));
+          previews = mine.catch(() => {});
+          await mine;
+        }
         regenerated++;
       },
       FILE_WORKERS,
