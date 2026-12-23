@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import type { MediaDetail, MediaListResponse, TrashPayload } from '@sakuya/shared';
 import { useTestConfig, waitForJob } from './testConfig';
 
-const PORT = 38961; // P02
+const PORT = 38989; // P02
 const dataDir = useTestConfig('trash', { port: PORT });
 const BASE = `http://localhost:${PORT}`;
 
