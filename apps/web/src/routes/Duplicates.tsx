@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Trash2, X } from 'lucide-react';
 import type { DuplicateGroup } from '@sakuya/shared';
-import { api, thumbUrl } from '../lib/api';
+import { api, mediaThumbUrl } from '../lib/api';
 import { formatBytes } from '../lib/format';
 import { TRASH_DAYS, movedToTrashMessage } from '../lib/trash';
 import { toast } from '../components/Toast';
@@ -188,7 +188,7 @@ const DuplicateTile = memo(function DuplicateTile({
       }`}
     >
       <div className="relative aspect-square overflow-hidden rounded-media bg-zinc-900">
-        <img src={thumbUrl(m.id)} alt={m.filename} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+        <img src={mediaThumbUrl(m)} alt={m.filename} loading="lazy" decoding="async" className="h-full w-full object-cover" />
         {oldest && (
           <span className="absolute left-1 top-1 rounded bg-zinc-950/80 px-1.5 py-0.5 text-[9px] font-bold text-zinc-300">
             OLDEST

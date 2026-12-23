@@ -17,7 +17,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import type { Board, Media, MediaTag, TagCategory } from '@sakuya/shared';
-import { api, fileUrl, thumbUrl } from '../lib/api';
+import { api, fileUrl, mediaThumbUrl } from '../lib/api';
 import { CATEGORIES, categoryLabel, formatBytes, formatDuration, timeAgo } from '../lib/format';
 import { patchCachedMedia, refetchMediaLists, removeCachedMedia } from '../lib/mediaCache';
 import { TRASH_DAYS } from '../lib/trash';
@@ -486,7 +486,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
                     height: size.height,
                     background:
                       settings?.thumbnail_cache_enabled !== '0'
-                        ? `url(${thumbUrl(item.id)}) center / 100% 100% no-repeat`
+                        ? `url(${mediaThumbUrl(item)}) center / 100% 100% no-repeat`
                         : undefined,
                   }
                 : undefined
@@ -972,7 +972,7 @@ function Section({
         {ordered.map((m) => (
           <img
             key={m.id}
-            src={thumbUrl(m.id)}
+            src={mediaThumbUrl(m)}
             alt={m.filename}
             title={m.filename}
             onClick={() => onPick(m)}

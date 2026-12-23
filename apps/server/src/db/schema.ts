@@ -52,6 +52,7 @@ export const media = sqliteTable('media', {
   transcodedAt: integer('transcoded_at'),
   spriteFrames: integer('sprite_frames'),
   spriteAt: integer('sprite_at'),
+  thumbAt: integer('thumb_at'),
   lastViewedAt: integer('last_viewed_at'),
   viewProgress: real('view_progress').notNull().default(0),
   viewCount: integer('view_count').notNull().default(0),

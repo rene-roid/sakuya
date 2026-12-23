@@ -78,6 +78,8 @@ export function removeCachedMedia(queryClient: QueryClient, id: number): void {
 /** Refetch only the media lists whose filters match: a change that adds, removes or reorders their rows. */
 export function refetchMediaLists(queryClient: QueryClient, affected: (filters: MediaFilters) => boolean): void {
   queryClient.invalidateQueries({
-    predicate: ({ queryKey }) => queryKey[0] === 'media' && !!queryKey[1] && affected(queryKey[1] as MediaFilters),
+    // The cover picker keeps its list under a name instead of filters.
+    predicate: ({ queryKey: [root, filters] }) =>
+      root === 'media' && typeof filters === 'object' && affected(filters as MediaFilters),
   });
 }

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { eq, sql, inArray } from 'drizzle-orm';
 import type { SQLQueryBindings } from 'bun:sqlite';
 import { db, sqlite, schema } from '../db';
-import { wrap, intParam, encodeCursor, decodeCursor } from '../lib/http';
+import { wrap, intParam, encodeCursor, decodeCursor, sendPrivate } from '../lib/http';
 import { thumbPathFor, generateThumbnail, enqueueThumbnailRegenerate } from '../services/thumbnailer';
 import { enqueueTagJob, modelReady, upsertTag, refreshUsageCounts, unlinkTag, clearVeto } from '../services/tagger';
 import { playablePathFor } from '../services/transcoder';
@@ -618,7 +618,7 @@ mediaRouter.get(
     if (!fs.existsSync(row.path)) return res.status(404).json({ error: 'Not found' });
     const servePath = row.type === 'video' ? playablePathFor(row.id, row.path) : row.path;
     // res.sendFile handles Range requests, ETag and conditional GETs.
-    res.sendFile(servePath, { acceptRanges: true, cacheControl: true, maxAge: '1h' });
+    sendPrivate(res, servePath, 'max-age=3600');
   }),
 );
 
@@ -678,16 +678,18 @@ mediaRouter.get(
     // Videos always need a generated frame (a raw video is not a usable thumbnail).
     if (!thumbnailCacheEnabled() && row.type === 'image') {
       if (!fs.existsSync(row.path)) return res.status(404).json({ error: 'Source missing' });
-      return res.sendFile(row.path, { cacheControl: true, maxAge: '1h' });
+      return sendPrivate(res, row.path, 'max-age=3600');
     }
     const thumb = thumbPathFor(id);
     if (!fs.existsSync(thumb)) {
       if (!fs.existsSync(row.path)) return res.status(404).json({ error: 'Source missing' });
       await generateThumbnail(row.path, id, row.type, row.durationSeconds);
-      db.update(schema.media).set({ thumbnailPath: thumb }).where(eq(schema.media.id, id)).run();
       if (row.type === 'video' && row.spriteFrames === null) enqueueSpriteCatchUp(row.libraryId);
     }
-    res.sendFile(thumb, { cacheControl: true, maxAge: '7d', immutable: false });
+    // Lists ask with ?v=<thumb_at>, which changes whenever the thumbnail is rewritten. Any other URL
+    // for it is checked again on each use, which costs a 304.
+    const current = req.query.v === String(row.thumbAt ?? 0);
+    sendPrivate(res, thumb, current ? 'max-age=31536000, immutable' : 'no-cache');
   }),
 );
 
@@ -710,8 +712,7 @@ mediaRouter.get(
     res.set('X-Sprite-Frames', String(frames));
     res.set('X-Sprite-Interval', ((row.durationSeconds ?? 0) / frames).toFixed(3));
     // Cards ask with ?v=<sprite_at>, which changes whenever the sprite is rewritten.
-    res.set('Cache-Control', req.query.v ? 'private, max-age=31536000, immutable' : 'private, max-age=3600');
-    res.sendFile(sprite, { cacheControl: false });
+    sendPrivate(res, sprite, req.query.v ? 'max-age=31536000, immutable' : 'max-age=3600');
   }),
 );
 
@@ -720,8 +721,7 @@ mediaRouter.post(
   wrap(async (req, res) => {
     const row = mediaOr404(req.params.id);
     if (!fs.existsSync(row.path)) return res.status(404).json({ error: 'Source missing' });
-    const thumb = await generateThumbnail(row.path, row.id, row.type, row.durationSeconds);
-    db.update(schema.media).set({ thumbnailPath: thumb }).where(eq(schema.media.id, row.id)).run();
+    await generateThumbnail(row.path, row.id, row.type, row.durationSeconds);
     if (row.type === 'video' && thumbnailCacheEnabled()) void generateSprite(row);
     res.json({ ok: true });
   }),

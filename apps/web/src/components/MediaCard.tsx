@@ -2,7 +2,7 @@ import { memo, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check } from 'lucide-react';
 import type { Media } from '@sakuya/shared';
-import { thumbUrl } from '../lib/api';
+import { mediaThumbUrl } from '../lib/api';
 import { formatDuration } from '../lib/format';
 import { HeartButton } from './HeartButton';
 import { TagName, useTagLabelText } from './TagName';
@@ -81,7 +81,7 @@ export const MediaCard = memo(function MediaCard({
         }`}
       >
         <img
-          src={thumbUrl(item.id)}
+          src={mediaThumbUrl(item)}
           alt={item.filename}
           loading="lazy"
           className="h-full w-full object-cover"
@@ -133,7 +133,7 @@ export function WideCard({
   return (
     <div className="group w-[200px] flex-none cursor-pointer" onClick={onClick}>
       <div className="relative h-[112px] w-[200px] overflow-hidden rounded-media border border-line bg-zinc-900 glass:border-white/[0.07] glass:transition-colors glass:group-hover:border-white/25">
-        <img src={thumbUrl(item.id)} alt={item.filename} loading="lazy" className="h-full w-full object-cover" />
+        <img src={mediaThumbUrl(item)} alt={item.filename} loading="lazy" className="h-full w-full object-cover" />
         {item.type === 'video' && <VideoScrub media={item} />}
         {showProgress && (
           <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/15">

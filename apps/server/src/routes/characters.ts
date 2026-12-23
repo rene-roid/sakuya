@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { intParam, wrap } from '../lib/http';
+import { intParam, sendPrivate, wrap } from '../lib/http';
 import {
   acceptSuggestion,
   assignDetection,
@@ -63,7 +63,7 @@ charactersRouter.get(
   '/api/characters/crops/:detectionId',
   wrap(async (req, res) => {
     const file = await detectionCropPath(intParam(req.params.detectionId));
-    res.sendFile(file, { cacheControl: true, maxAge: '1h' });
+    sendPrivate(res, file, 'max-age=3600');
   }),
 );
 

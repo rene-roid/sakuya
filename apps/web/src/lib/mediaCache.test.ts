@@ -66,11 +66,13 @@ test('a deleted item leaves every list that held it, and their totals', () => {
 test('only the media lists a change affects are refetched', () => {
   const client = new QueryClient();
   const keys = [
-    ['media', { liked: true }],
-    ['media', { liked: false }],
-    ['discover', { liked: true }],
+    ['media', { tags: ['sky'] }],
+    ['media', { tags: [] }],
+    ['discover', { tags: ['sky'] }],
+    // The cover picker keeps its list under a name instead of filters.
+    ['media', 'thumb-picker', 1],
   ];
   for (const key of keys) client.setQueryData(key, pages([1]));
-  refetchMediaLists(client, (filters) => !!filters.liked);
-  expect(keys.map((key) => client.getQueryState(key)!.isInvalidated)).toEqual([true, false, false]);
+  refetchMediaLists(client, (filters) => filters.tags.length > 0);
+  expect(keys.map((key) => client.getQueryState(key)!.isInvalidated)).toEqual([true, false, false, false]);
 });
