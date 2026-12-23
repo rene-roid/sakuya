@@ -8,7 +8,7 @@ import { useDiscoverInfinite } from '../hooks/useMedia';
 import { useSelection } from '../hooks/useSelection';
 import { MediaGrid } from '../components/MediaGrid';
 import { SelectionBar } from '../components/SelectionBar';
-import { MediaViewer } from '../components/MediaViewer';
+import { MediaViewer } from '../components/LazyMediaViewer';
 import { toast } from '../components/Toast';
 import { Segmented, TYPE_OPTIONS } from '../components/Segmented';
 import { useSettings } from '../hooks/useSettings';
@@ -116,8 +116,8 @@ export function Discover() {
         <Sparkles size={30} className="mb-3 text-zinc-600" />
         <div className="text-[15px] font-bold text-zinc-300">Discover is turned off</div>
         <div className="mt-1.5 max-w-[420px] text-[12.5px] text-zinc-500">
-          Turn it on in Settings to get recommendations built from what you like, watch and linger on.
-          Sakuya keeps tracking that either way, so the feed is ready the moment you enable it.
+          Turn it on in Settings to get recommendations built from what you like, watch and linger on. Sakuya keeps
+          tracking that either way, so the feed is ready the moment you enable it.
         </div>
         <Link
           to={settingHref('discover-enabled')}

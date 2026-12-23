@@ -5,7 +5,7 @@ import { Heart, X } from 'lucide-react';
 import type { Media } from '@sakuya/shared';
 import { api, thumbUrl, libraryCoverUrl } from '../lib/api';
 import { WideCard } from '../components/MediaCard';
-import { MediaViewer } from '../components/MediaViewer';
+import { MediaViewer } from '../components/LazyMediaViewer';
 import { toast } from '../components/Toast';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { usePatchSettings, useSettings } from '../hooks/useSettings';
@@ -45,9 +45,21 @@ export function Dashboard() {
 
   const libraryCover = (lib: NonNullable<typeof data>['libraries'][number]) =>
     lib.customImagePath ? (
-      <img src={libraryCoverUrl(lib.id)} alt={lib.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+      <img
+        src={libraryCoverUrl(lib.id)}
+        alt={lib.name}
+        loading="lazy"
+        decoding="async"
+        className="h-full w-full object-cover"
+      />
     ) : lib.thumbMediaId ? (
-      <img src={thumbUrl(lib.thumbMediaId)} alt={lib.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+      <img
+        src={thumbUrl(lib.thumbMediaId)}
+        alt={lib.name}
+        loading="lazy"
+        decoding="async"
+        className="h-full w-full object-cover"
+      />
     ) : (
       <div className="flex h-full w-full items-center justify-center text-2xl text-zinc-700">◌</div>
     );
@@ -273,7 +285,7 @@ function Hero({
               } as CSSProperties
             }
           >
-            <img src="/icon.png" alt="" className="h-[64px] w-[64px] drop-shadow-[0_6px_16px_rgba(0,0,0,0.35)]" />
+            <img src="/icon-128.png" alt="" className="h-[64px] w-[64px] drop-shadow-[0_6px_16px_rgba(0,0,0,0.35)]" />
           </div>
         </div>
       </div>

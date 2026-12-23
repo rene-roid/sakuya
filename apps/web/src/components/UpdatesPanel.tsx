@@ -2,8 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import { desktopBridge, useDesktopUpdates, type DesktopUpdateState } from '../lib/desktop';
-import { latestRelease } from '../lib/latestRelease';
-import { compareVersions } from '../lib/releases';
+import { compareVersions, latestRelease } from '../lib/latestRelease';
 
 const KIND_LABEL = { desktop: 'Desktop app', docker: 'Docker', source: 'From source' } as const;
 
