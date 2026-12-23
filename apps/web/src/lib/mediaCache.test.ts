@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { QueryClient, type InfiniteData } from '@tanstack/react-query';
 import type { DashboardResponse, Media, MediaListResponse, SimilarResponse } from '@sakuya/shared';
-import { isLikedMediaList, patchCachedMedia } from './mediaCache';
+import { patchCachedMedia, refetchMediaLists, removeCachedMedia } from './mediaCache';
 
 const media = (id: number, liked = false) => ({ id, liked }) as unknown as Media;
 const pages = (...ids: number[][]): InfiniteData<MediaListResponse> => ({
@@ -46,9 +46,31 @@ test('a list that has not loaded yet is left alone', () => {
   expect(() => patchCachedMedia(client, 1, { liked: true })).not.toThrow();
 });
 
-test('only media lists filtered to liked items count as liked lists', () => {
-  expect(isLikedMediaList(['media', { liked: true }])).toBe(true);
-  expect(isLikedMediaList(['media', { liked: false }])).toBe(false);
-  expect(isLikedMediaList(['media'])).toBe(false);
-  expect(isLikedMediaList(['discover', { liked: true }])).toBe(false);
+test('a deleted item leaves every list that held it, and their totals', () => {
+  const client = new QueryClient();
+  const list = pages([1, 2], [3]);
+  list.pages[0].total = 3;
+  list.pages[1].total = null;
+  client.setQueryData(['media', { libraryId: 1 }], list);
+  client.setQueryData(['media', { libraryId: 2 }], pages([4]));
+  const untouched = client.getQueryData(['media', { libraryId: 2 }]);
+
+  removeCachedMedia(client, 3);
+
+  const { pages: left } = client.getQueryData<InfiniteData<MediaListResponse>>(['media', { libraryId: 1 }])!;
+  expect(left.map((page) => page.items.map((m) => m.id))).toEqual([[1, 2], []]);
+  expect(left.map((page) => page.total)).toEqual([2, null]);
+  expect(client.getQueryData(['media', { libraryId: 2 }])).toBe(untouched);
+});
+
+test('only the media lists a change affects are refetched', () => {
+  const client = new QueryClient();
+  const keys = [
+    ['media', { liked: true }],
+    ['media', { liked: false }],
+    ['discover', { liked: true }],
+  ];
+  for (const key of keys) client.setQueryData(key, pages([1]));
+  refetchMediaLists(client, (filters) => !!filters.liked);
+  expect(keys.map((key) => client.getQueryState(key)!.isInvalidated)).toEqual([true, false, false]);
 });

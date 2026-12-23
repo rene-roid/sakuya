@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Heart } from 'lucide-react';
 import { api } from '../lib/api';
-import { isLikedMediaList, patchCachedMedia } from '../lib/mediaCache';
+import { patchCachedMedia, refetchMediaLists } from '../lib/mediaCache';
 
 export function HeartButton({
   mediaId,
@@ -18,7 +18,7 @@ export function HeartButton({
     onSuccess: (detail) => {
       queryClient.setQueryData(['media-detail', detail.id], detail);
       patchCachedMedia(queryClient, detail.id, { liked: detail.liked, likedAt: detail.likedAt });
-      queryClient.invalidateQueries({ predicate: (query) => isLikedMediaList(query.queryKey) });
+      refetchMediaLists(queryClient, (filters) => !!filters.liked);
       // Only the liked count and cover need the server; the rows were patched above.
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
@@ -33,7 +33,7 @@ export function HeartButton({
         e.stopPropagation();
         mutation.mutate(!liked);
       }}
-      className={`flex items-center justify-center rounded-full backdrop-blur transition-colors ${
+      className={`flex items-center justify-center rounded-full transition-colors ${
         liked ? 'bg-black/40 text-rose-500' : 'bg-black/40 text-white/85 hover:text-rose-400'
       } hover:cursor-pointer`}
     >

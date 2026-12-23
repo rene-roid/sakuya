@@ -11,7 +11,7 @@ import { VideoScrub } from './VideoScrub';
 
 function VideoBadge() {
   return (
-    <div className="absolute left-1.5 top-1.5 rounded bg-accent/85 px-1.5 py-px text-[9px] glass:left-2 glass:top-2 glass:rounded-full glass:px-2 glass:py-0.5 font-bold tracking-wide text-white backdrop-blur">
+    <div className="absolute left-1.5 top-1.5 rounded bg-accent/85 px-1.5 py-px text-[9px] glass:left-2 glass:top-2 glass:rounded-full glass:px-2 glass:py-0.5 font-bold tracking-wide text-white">
       VIDEO
     </div>
   );
@@ -21,7 +21,7 @@ function DurationBadge({ seconds }: { seconds: number | null }) {
   const label = formatDuration(seconds);
   if (!label) return null;
   return (
-    <div className="absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-px text-[10px] glass:bottom-2 glass:right-2 glass:rounded-full glass:bg-black/60 glass:px-2 glass:py-0.5 glass:backdrop-blur font-semibold text-zinc-100">
+    <div className="absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-px text-[10px] glass:bottom-2 glass:right-2 glass:rounded-full glass:bg-black/60 glass:px-2 glass:py-0.5 font-semibold text-zinc-100">
       {label}
     </div>
   );
@@ -46,7 +46,7 @@ function ReasonBadge({ tag, related }: { tag: string; related: boolean }) {
         e.stopPropagation();
         navigate(`/explore?tags=${encodeURIComponent(tag)}`);
       }}
-      className={`absolute bottom-1.5 left-1.5 flex max-w-[85%] cursor-pointer rounded px-1.5 py-px glass:bottom-2 glass:left-2 glass:rounded-full glass:px-2 glass:py-0.5 text-[9.5px] font-bold tracking-wide text-white backdrop-blur hover:brightness-110 ${
+      className={`absolute bottom-1.5 left-1.5 flex max-w-[85%] cursor-pointer rounded px-1.5 py-px glass:bottom-2 glass:left-2 glass:rounded-full glass:px-2 glass:py-0.5 text-[9.5px] font-bold tracking-wide text-white hover:brightness-110 ${
         related ? 'bg-teal-500/85' : 'bg-accent/85'
       }`}
     >

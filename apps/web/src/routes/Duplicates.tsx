@@ -157,7 +157,7 @@ function DuplicateGroupCard({
   onToggle: (id: number) => void;
 }) {
   return (
-    <div className="rounded-panel border border-line bg-surface p-3.5 glass:bg-white/[0.03]">
+    <div className="rounded-panel border border-line bg-surface p-3.5 [contain-intrinsic-size:auto_240px] [content-visibility:auto] glass:bg-white/[0.03]">
       <div className="mb-2.5 text-[12px] font-semibold text-zinc-400">
         {group.items.length} copies · {formatBytes(group.wastedBytes)} wasted
       </div>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Download, EyeOff, ScanFace, UserRound, X } from 'lucide-react';
@@ -291,7 +291,7 @@ function Count({ n }: { n: number }) {
   return <div className="truncate text-[11.5px] text-zinc-500">{plural(n, 'item')}</div>;
 }
 
-function NamedTile({ character, muted }: { character: CharacterSummary; muted?: boolean }) {
+const NamedTile = memo(function NamedTile({ character, muted }: { character: CharacterSummary; muted?: boolean }) {
   const tag = characterTag(character);
   return (
     <Link to={`/characters/${character.id}`} className={`group min-w-0 ${muted ? 'opacity-60 hover:opacity-100' : ''}`}>
@@ -308,7 +308,7 @@ function NamedTile({ character, muted }: { character: CharacterSummary; muted?: 
       </TileText>
     </Link>
   );
-}
+});
 
 /** A character tag on images with no grouped face of it; opens those images in Explore. */
 function TagOnlyChip({ tag }: { tag: TagCount }) {
@@ -325,7 +325,7 @@ function TagOnlyChip({ tag }: { tag: TagCount }) {
   );
 }
 
-function SuggestedTile({ character }: { character: CharacterSummary }) {
+const SuggestedTile = memo(function SuggestedTile({ character }: { character: CharacterSummary }) {
   const qc = useQueryClient();
   const suggestion = character.suggestion!;
   const tag = { name: suggestion.tag, category: 'character' as const, displayName: suggestion.displayName };
@@ -380,9 +380,9 @@ function SuggestedTile({ character }: { character: CharacterSummary }) {
       </TileText>
     </div>
   );
-}
+});
 
-function UnnamedTile({ character }: { character: CharacterSummary }) {
+const UnnamedTile = memo(function UnnamedTile({ character }: { character: CharacterSummary }) {
   const [naming, setNaming] = useState(false);
   const name = useNameCharacter(() => setNaming(false));
   return (
@@ -414,5 +414,5 @@ function UnnamedTile({ character }: { character: CharacterSummary }) {
       </TileText>
     </div>
   );
-}
+});
 
