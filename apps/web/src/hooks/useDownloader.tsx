@@ -1,7 +1,6 @@
-import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DownloadBatchWithItems, DownloadItem, DownloadLogLine } from '@sakuya/shared';
-import { toast } from '../components/Toast';
 import { useEventSource } from './useEventSource';
 
 interface DownloaderState {
@@ -21,20 +20,17 @@ export function DownloaderProvider({ children }: { children: ReactNode }) {
   const [batches, setBatches] = useState<DownloadBatchWithItems[]>([]);
   const [logs, setLogs] = useState<Record<number, DownloadLogLine[]>>({});
   const queryClient = useQueryClient();
-  const knownStatus = useRef(new Map<number, string>());
 
   useEventSource('/api/downloader/stream', (data) => {
     if (data.type === 'snapshot') {
       setBatches(data.batches);
-      for (const batch of data.batches as DownloadBatchWithItems[]) {
-        for (const item of batch.items) knownStatus.current.set(item.id, item.status);
-      }
+      // Lines written while the stream was closed are only in the stored log.
+      queryClient.invalidateQueries({ queryKey: ['download-logs'] });
       return;
     }
 
     if (data.type === 'batch') {
       const batch: DownloadBatchWithItems = data.batch;
-      for (const item of batch.items) knownStatus.current.set(item.id, item.status);
       setBatches((prev) =>
         prev.some((b) => b.id === batch.id)
           ? prev.map((b) => (b.id === batch.id ? batch : b))
@@ -57,17 +53,6 @@ export function DownloaderProvider({ children }: { children: ReactNode }) {
             : batch,
         ),
       );
-      const prevStatus = knownStatus.current.get(item.id);
-      knownStatus.current.set(item.id, item.status);
-      if (prevStatus !== 'done' && item.status === 'done') {
-        toast(`Downloaded — ${item.url}`);
-        queryClient.invalidateQueries({ queryKey: ['media'] });
-        queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-        queryClient.invalidateQueries({ queryKey: ['libraries'] });
-      }
-      if (prevStatus !== 'error' && item.status === 'error') {
-        toast(`Download failed — ${item.url}`);
-      }
       return;
     }
 

@@ -9,7 +9,7 @@ import { Modal } from '../../components/Modal';
 import { useDebounce } from '../../hooks/useDebounce';
 import { usePatchSettings, useSettings } from '../../hooks/useSettings';
 import { useJobs } from '../../hooks/useJobs';
-import { useDownloader } from '../../hooks/useDownloader';
+import { DownloaderProvider, useDownloader } from '../../hooks/useDownloader';
 import { DownloaderConsole } from './DownloaderConsole';
 
 const STATUS_COLOR: Record<DownloadItemStatus, string> = {
@@ -22,6 +22,14 @@ const STATUS_COLOR: Record<DownloadItemStatus, string> = {
 };
 
 export function DownloaderPage() {
+  return (
+    <DownloaderProvider>
+      <Downloader />
+    </DownloaderProvider>
+  );
+}
+
+function Downloader() {
   const { data: status } = useQuery({ queryKey: ['downloader-status'], queryFn: api.downloaderStatus });
   const { data: libraries } = useQuery({ queryKey: ['libraries'], queryFn: api.libraries });
   const { data: cookies } = useQuery({ queryKey: ['downloader-cookies'], queryFn: api.listCookies });

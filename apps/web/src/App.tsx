@@ -9,7 +9,6 @@ import { useAuth } from './hooks/useAuth';
 import { applyUiStyle } from './hooks/useUiStyle';
 import { useSettings } from './hooks/useSettings';
 import { JobsProvider } from './hooks/useJobs';
-import { DownloaderProvider } from './hooks/useDownloader';
 import { Dashboard } from './routes/Dashboard';
 import { SEEN_RELEASE } from './lib/latestRelease';
 
@@ -79,44 +78,42 @@ export function App() {
 
   return (
     <JobsProvider>
-      <DownloaderProvider>
-        {/* The bottom padding keeps the last row clear of the phone dock. It lives here rather than
-            on <body> so the login screen, which has no dock, doesn't get it, and min-h-dvh counts it
-            so a page that fits the screen doesn't scroll by the dock's height. */}
-        <div className="relative min-h-dvh pb-(--dock-h) text-zinc-100">
-          {/* The style question comes first and only once per install. "What's new" waits until it's
-              answered, so a first visit never opens two dialogs on top of each other. */}
-          {settings &&
-            (settings.ui_style_chosen !== '1' ? (
-              <UiStylePicker current={settings.ui_style} />
-            ) : (
-              localStorage.getItem(SEEN_RELEASE) !== __APP_VERSION__ && (
-                <Suspense>
-                  <ReleaseNotesDialog />
-                </Suspense>
-              )
-            ))}
-          <UpdateToast />
-          <UploadTray />
-          <Navbar />
-          <Suspense>
-            <Routes>
-              <Route path="/" element={<Dashboard />} />
-              <Route path="/explore" element={<Explore />} />
-              <Route path="/discover" element={<Discover />} />
-              <Route path="/boards" element={<Boards />} />
-              <Route path="/boards/:id" element={<BoardView />} />
-              <Route path="/library/:id" element={<LibraryView />} />
-              <Route path="/duplicates" element={<Duplicates />} />
-              <Route path="/trash" element={<Trash />} />
-              <Route path="/characters" element={<Characters />} />
-              <Route path="/characters/:id" element={<Character />} />
-              <Route path="/downloader" element={<DownloaderPage />} />
-              <Route path="/settings" element={<Settings />} />
-            </Routes>
-          </Suspense>
-        </div>
-      </DownloaderProvider>
+      {/* The bottom padding keeps the last row clear of the phone dock. It lives here rather than
+          on <body> so the login screen, which has no dock, doesn't get it, and min-h-dvh counts it
+          so a page that fits the screen doesn't scroll by the dock's height. */}
+      <div className="relative min-h-dvh pb-(--dock-h) text-zinc-100">
+        {/* The style question comes first and only once per install. "What's new" waits until it's
+            answered, so a first visit never opens two dialogs on top of each other. */}
+        {settings &&
+          (settings.ui_style_chosen !== '1' ? (
+            <UiStylePicker current={settings.ui_style} />
+          ) : (
+            localStorage.getItem(SEEN_RELEASE) !== __APP_VERSION__ && (
+              <Suspense>
+                <ReleaseNotesDialog />
+              </Suspense>
+            )
+          ))}
+        <UpdateToast />
+        <UploadTray />
+        <Navbar />
+        <Suspense>
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/explore" element={<Explore />} />
+            <Route path="/discover" element={<Discover />} />
+            <Route path="/boards" element={<Boards />} />
+            <Route path="/boards/:id" element={<BoardView />} />
+            <Route path="/library/:id" element={<LibraryView />} />
+            <Route path="/duplicates" element={<Duplicates />} />
+            <Route path="/trash" element={<Trash />} />
+            <Route path="/characters" element={<Characters />} />
+            <Route path="/characters/:id" element={<Character />} />
+            <Route path="/downloader" element={<DownloaderPage />} />
+            <Route path="/settings" element={<Settings />} />
+          </Routes>
+        </Suspense>
+      </div>
     </JobsProvider>
   );
 }

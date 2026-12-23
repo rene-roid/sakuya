@@ -351,7 +351,8 @@ List all jobs (queued/running/done/error). Response: `Job[]`.
 
 ### `GET /api/jobs/stream`
 SSE stream of job updates. Events: `{ type: 'snapshot', jobs: Job[] }` on connect, then
-`{ type: 'job', job: Job }` per update.
+`{ type: 'job', job: Job }` per update and `{ type: 'download', item: DownloadItem }` when a download
+finishes or fails.
 
 ### `POST /api/jobs/run-now`
 Manually trigger scheduled job types immediately.
