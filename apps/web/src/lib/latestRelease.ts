@@ -2,8 +2,15 @@ const REPO = 'rene-roid/sakuya';
 const CACHE_V = 'sakuya:latest-release';
 const CACHE_AT = 'sakuya:latest-release-at';
 const DAY = 86_400_000;
+/** localStorage key for the newest release whose notes this browser has shown. */
+export const SEEN_RELEASE = 'sakuya:last-seen-release';
 
 export const RELEASES_URL = `https://github.com/${REPO}/releases/latest`;
+
+/** Negative, zero or positive like a sort comparator; numeric, so 1.10.0 sorts after 1.9.0. */
+export function compareVersions(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true });
+}
 
 function read(key: string): string | null {
   try {

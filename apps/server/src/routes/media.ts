@@ -108,13 +108,18 @@ function ftsMatchExpr(terms: string[], aliasTarget: (name: string) => string | n
     .join(' AND ');
 }
 
+interface MediaFilter {
+  conds: string[];
+  params: SQLQueryBindings[];
+  /** Matches are looked up in another table (tags, search, a board), so finding them is the slow part. */
+  byLookup: boolean;
+}
+
 /**
  * WHERE fragments + bound params for a filter query. Shared by the paginated list and by
  * `/api/media/ids`, so "select all matching" can never drift from what the grid shows.
  */
-function buildMediaFilter(query: MediaFilterQuery): { conds: string[]; params: SQLQueryBindings[] } {
-  // Deduped because the HAVING below counts distinct tags against this length: "a,a" or
-  // "Blue Hair,blue_hair" would otherwise require two different tags and match nothing.
+function buildMediaFilter(query: MediaFilterQuery): MediaFilter {
   // A merged tag's old name finds what it was merged into.
   const tagNames = canonicalTagNames([...new Set((query.tags ?? '').split(',').map(normalizeTagName).filter(Boolean))]);
 
@@ -145,13 +150,11 @@ function buildMediaFilter(query: MediaFilterQuery): { conds: string[]; params: S
     params.push(ftsMatchExpr(qTerms, siblingTargetName));
   }
   if (tagNames.length) {
-    const placeholders = tagNames.map(() => '?').join(',');
-    conds.push(
-      `m.id IN (SELECT mt.media_id FROM media_tags mt JOIN tags t ON t.id = mt.tag_id WHERE t.name IN (${placeholders}) GROUP BY mt.media_id HAVING COUNT(DISTINCT t.id) = ?)`,
-    );
-    params.push(...tagNames, tagNames.length);
+    const withTag = 'SELECT media_id FROM media_tags WHERE tag_id = (SELECT id FROM tags WHERE name = ?)';
+    conds.push(`m.id IN (${tagNames.map(() => withTag).join(' INTERSECT ')})`);
+    params.push(...tagNames);
   }
-  return { conds, params };
+  return { conds, params, byLookup: query.boardId !== undefined || qTerms.length > 0 || tagNames.length > 0 };
 }
 
 /** Deterministic sort key per mode; random uses a seeded hash so pagination stays stable. */
@@ -168,6 +171,15 @@ function sortKeyExpr(query: MediaFilterQuery): string {
 
 function sortDir(query: MediaFilterQuery): 'asc' | 'desc' {
   return query.dir ?? (query.sort === 'name' ? 'asc' : 'desc');
+}
+
+/**
+ * No index holds the name or size order, so those sorts read every match anyway. Going through an
+ * index on a filter that matches much of the table is then slower than reading the table in order.
+ */
+function scanHint(query: MediaFilterQuery): string {
+  const broad = (query.libraryId !== undefined) !== (query.type !== undefined) && !query.liked;
+  return broad && (query.sort === 'name' || query.sort === 'size') ? 'NOT INDEXED' : '';
 }
 
 /** The [score, id] a describe page's cursor holds: the last item it showed. */
@@ -205,14 +217,14 @@ mediaRouter.get(
       return res.json(body);
     }
     const dir = sortDir(query);
-    const { conds, params } = buildMediaFilter(query);
+    const { conds, params, byLookup } = buildMediaFilter(query);
     const keyExpr = sortKeyExpr(query);
 
     // The count describes the filter, not the page, so only the first request of a result set
     // pays for it. Infinite scroll fetches page after page with identical filters, and a full
     // filtered COUNT(*) was the most expensive part of each of those fetches; the client keeps
-    // the total it got from page one.
-    const total = query.cursor ? null : countMedia(conds, params);
+    // the total it got from page one. A lookup filter finds its matches once, for page and count.
+    const countInPage = !query.cursor && byLookup;
 
     const pageConds = [...conds];
     const pageParams = [...params];
@@ -225,21 +237,24 @@ mediaRouter.get(
     // Rank on narrow rows, then fetch full rows for the page only: with m.* and the tag_count
     // subquery in the ranking select, SQLite built every matching row before LIMIT kept 60.
     const order = dir === 'asc' ? 'ASC' : 'DESC';
-    const sql = `
-      WITH page AS (
+    const matches = `
         SELECT m.id AS id, ${keyExpr} AS sort_key
-        FROM media m
-        ${pageConds.length ? 'WHERE ' + pageConds.join(' AND ') : ''}
-        ORDER BY ${keyExpr} ${order}, m.id ${order}
+        FROM media m ${scanHint(query)}
+        ${pageConds.length ? 'WHERE ' + pageConds.join(' AND ') : ''}`;
+    const sql = `
+      WITH ${countInPage ? `hit AS MATERIALIZED (${matches}), page AS (SELECT id, sort_key FROM hit` : `page AS (${matches}`}
+        ORDER BY sort_key ${order}, id ${order}
         LIMIT ?
       )
       SELECT m.*, page.sort_key, l.name AS library_name,
              (SELECT COUNT(*) FROM media_tags mt WHERE mt.media_id = m.id) AS tag_count
+             ${countInPage ? ', (SELECT COUNT(*) FROM hit) AS total' : ''}
       FROM page
       JOIN media m ON m.id = page.id
       LEFT JOIN libraries l ON l.id = m.library_id
       ORDER BY page.sort_key ${order}, m.id ${order}`;
-    const rows = sqlite.query(sql).all(...pageParams, query.limit) as MediaSqlRow[];
+    const rows = sqlite.query(sql).all(...pageParams, query.limit) as (MediaSqlRow & { total?: number })[];
+    const total = query.cursor ? null : countInPage ? (rows[0]?.total ?? 0) : countMedia(conds, params);
 
     let nextCursor: string | null = null;
     if (rows.length === query.limit) {
@@ -267,7 +282,7 @@ mediaRouter.get(
     const dir = sortDir(query);
     const rows = sqlite
       .query(
-        `SELECT m.id FROM media m
+        `SELECT m.id FROM media m ${scanHint(query)}
          ${conds.length ? 'WHERE ' + conds.join(' AND ') : ''}
          ORDER BY ${keyExpr} ${dir === 'asc' ? 'ASC' : 'DESC'}, m.id ${dir === 'asc' ? 'ASC' : 'DESC'}`,
       )
@@ -555,9 +570,12 @@ mediaRouter.post(
   }),
 );
 
+// Prepared once: this runs for every thumbnail, and building the query cost more than running it.
+const mediaById = db.select().from(schema.media).where(eq(schema.media.id, sql.placeholder('id'))).prepare();
+
 /** The media row for an `:id` route param; a missing row is a 404, like intParam's 400. */
 function mediaOr404(param: string): MediaRow {
-  const row = db.select().from(schema.media).where(eq(schema.media.id, intParam(param))).get();
+  const row = mediaById.get({ id: intParam(param) });
   if (!row) throw Object.assign(new Error('Not found'), { status: 404 });
   return row;
 }
@@ -793,19 +811,19 @@ mediaRouter.get(
       const bandUnion = bands.map((_, i) => `SELECT id FROM media WHERE phash_b${i} = ?`).join(' UNION ');
       const candidates = sqlite
         .query(
-          `${MEDIA_SELECT}
-           WHERE m.id IN (${bandUnion})
-             AND m.type = 'image' AND m.perceptual_hash IS NOT NULL AND m.id != ?`,
+          `SELECT id, perceptual_hash AS hash FROM media
+           WHERE id IN (${bandUnion}) AND type = 'image' AND perceptual_hash IS NOT NULL AND id != ?`,
         )
-        .all(...bands, id) as MediaSqlRow[];
-      const scored: { media: MediaSqlRow; dist: number }[] = [];
+        .all(...bands, id) as { id: number; hash: string }[];
+      const scored: { id: number; dist: number }[] = [];
       for (const cand of candidates) {
         if (dupIds.has(cand.id)) continue;
-        const dist = hammingDistance(row.perceptualHash, cand.perceptual_hash!);
-        if (dist <= 10) scored.push({ media: cand, dist });
+        const dist = hammingDistance(row.perceptualHash, cand.hash);
+        if (dist <= 10) scored.push({ id: cand.id, dist });
       }
       scored.sort((a, b) => a.dist - b.dist);
-      for (const s of scored.slice(0, 12)) similar.push(rowToMedia(s.media));
+      const fullRow = sqlite.query(`${MEDIA_SELECT} WHERE m.id = ?`);
+      for (const s of scored.slice(0, 12)) similar.push(rowToMedia(fullRow.get(s.id) as MediaSqlRow));
     }
 
     const body: SimilarResponse = { duplicates, similar };
