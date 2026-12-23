@@ -682,6 +682,15 @@ Upload one or more files directly into a library. `multipart/form-data` with fie
 whole request). If AI tagging is enabled and the model is ready, an AI tag job is enqueued for
 the newly indexed files.
 
+The whole form is held in memory while it is read, so send large files with the route below.
+
+Response: `201` + `{ mediaIds: number[], rejected: string[] }`.
+
+### `POST /api/uploads/raw`
+Upload one file, sent as the raw request body and written straight to disk. Query: `libraryId`
+(number), `name` (the filename, with its extension). Send `Content-Type: application/octet-stream`.
+Tagging and unsupported extensions work as above.
+
 Response: `201` + `{ mediaIds: number[], rejected: string[] }`.
 
 ---
