@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vite';
 import { marked } from 'marked';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import pkg from '../../package.json';
 // Relative, not @sakuya/shared/config: Vite bundles relative imports of its config, while a bare
 // workspace import would be handed to Node as raw TypeScript.
 import { loadConfig } from '../../packages/shared/src/config';
@@ -31,8 +32,21 @@ const markdown: Plugin = {
   },
 };
 
+// The stylesheet is what names the font, so without this the text paints before the download starts.
+const preloadFont: Plugin = {
+  name: 'preload-font',
+  transformIndexHtml: (_html, { bundle }) =>
+    Object.keys(bundle ?? {})
+      .filter((file) => /inter-latin-wght-normal.*\.woff2$/.test(file))
+      .map((file) => ({
+        tag: 'link',
+        attrs: { rel: 'preload', href: `/${file}`, as: 'font', type: 'font/woff2', crossorigin: '' },
+      })),
+};
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), markdown],
+  plugins: [react(), tailwindcss(), markdown, preloadFont],
+  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   server: {
     // The web UI is useless on the network without the API behind it, and the API is exposed on
     // purpose when server.host is — so the two follow one setting.

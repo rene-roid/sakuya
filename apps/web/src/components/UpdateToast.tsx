@@ -4,8 +4,7 @@ import { CircleArrowUp, CircleCheck, Download, LoaderCircle, X } from 'lucide-re
 import type { InstallKind } from '@sakuya/shared';
 import { api } from '../lib/api';
 import { desktopBridge, useDesktopUpdates, type DesktopUpdateState } from '../lib/desktop';
-import { latestRelease, RELEASES_URL } from '../lib/latestRelease';
-import { releases, compareVersions } from '../lib/releases';
+import { compareVersions, latestRelease, RELEASES_URL } from '../lib/latestRelease';
 
 const DISMISSED = 'sakuya:dismissed-update';
 const DISMISSED_READY = 'sakuya:dismissed-ready';
@@ -38,7 +37,7 @@ function ReleaseToast({ installKind }: { installKind: InstallKind }) {
   const [latest, setLatest] = useState<string | null>(null);
 
   useEffect(() => {
-    const current = releases[0]?.version ?? '0.0.0';
+    const current = __APP_VERSION__;
     latestRelease().then((v) => {
       if (v && compareVersions(v, current) > 0 && v !== localStorage.getItem(DISMISSED)) setLatest(v);
     });

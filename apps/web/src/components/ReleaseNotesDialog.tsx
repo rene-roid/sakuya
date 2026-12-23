@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { PartyPopper, X } from 'lucide-react';
-import { releases, compareVersions, type Release } from '../lib/releases';
+import { compareVersions, SEEN_RELEASE } from '../lib/latestRelease';
+import { releases, type Release } from '../lib/releases';
 import { Modal } from './Modal';
-
-const STORAGE_KEY = 'sakuya:last-seen-release';
 
 /** Shows unseen release notes once, on the first load after an update. Dismissing marks them seen for good. */
 export function ReleaseNotesDialog() {
@@ -11,7 +10,7 @@ export function ReleaseNotesDialog() {
 
   useEffect(() => {
     if (releases.length === 0) return;
-    const lastSeen = localStorage.getItem(STORAGE_KEY);
+    const lastSeen = localStorage.getItem(SEEN_RELEASE);
     const pending = lastSeen ? releases.filter((r) => compareVersions(r.version, lastSeen) > 0) : releases;
     if (pending.length > 0) setUnseen(pending);
   }, []);
@@ -19,7 +18,7 @@ export function ReleaseNotesDialog() {
   if (!unseen || unseen.length === 0) return null;
 
   const close = () => {
-    localStorage.setItem(STORAGE_KEY, releases[0].version);
+    localStorage.setItem(SEEN_RELEASE, releases[0].version);
     setUnseen(null);
   };
 

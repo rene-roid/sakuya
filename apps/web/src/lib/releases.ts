@@ -1,3 +1,5 @@
+import { compareVersions } from './latestRelease';
+
 export interface Release {
   version: string;
   html: string;
@@ -8,11 +10,6 @@ const files = import.meta.glob('../releases/*.md', { eager: true, import: 'defau
 
 function parseVersion(path: string): string {
   return path.match(/([\d]+\.[\d]+\.[\d]+)\.md$/)?.[1] ?? '0.0.0';
-}
-
-/** Negative, zero or positive like a sort comparator; numeric, so 1.10.0 sorts after 1.9.0. */
-export function compareVersions(a: string, b: string): number {
-  return a.localeCompare(b, undefined, { numeric: true });
 }
 
 /** All releases, newest first. Add a new one by dropping a `X.Y.Z.md` file into `src/releases/`. */

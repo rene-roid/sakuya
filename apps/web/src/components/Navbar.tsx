@@ -95,7 +95,9 @@ function JobsButton() {
                 >
                   <div className="mb-0.5 flex items-center justify-between gap-2">
                     <div className="truncate text-[12.5px] font-semibold">{job.label}</div>
-                    <span className={`shrink-0 text-[10px] font-bold uppercase tracking-[0.3px] ${STATUS_COLOR[job.status]}`}>
+                    <span
+                      className={`shrink-0 text-[10px] font-bold uppercase tracking-[0.3px] ${STATUS_COLOR[job.status]}`}
+                    >
                       {job.status}
                     </span>
                   </div>
@@ -155,9 +157,7 @@ function MobileDock({ items }: { items: typeof NAV_ITEMS }) {
           className={({ isActive }) =>
             `flex min-w-0 flex-col items-center justify-center gap-[5px] px-0.5 font-semibold transition-colors max-[359px]:px-0 max-[359px]:text-[10px] max-[359px]:tracking-tight ${
               items.length > 5 ? 'text-[10px] tracking-tight' : 'text-[10.5px]'
-            } ${
-              isActive ? 'text-zinc-100 [&_svg]:text-accent' : 'text-zinc-500 glass:hover:text-zinc-300'
-            }`
+            } ${isActive ? 'text-zinc-100 [&_svg]:text-accent' : 'text-zinc-500 glass:hover:text-zinc-300'}`
           }
         >
           {({ isActive }) => (
@@ -250,7 +250,7 @@ export function Navbar() {
         className="sticky top-0 z-40 flex flex-wrap items-center transition-transform duration-300 max-md:nav-hidden:-translate-y-full gap-x-2 gap-y-2 border-b border-line bg-zinc-950/75 px-4 py-2 backdrop-blur-xl md:h-[60px] md:flex-nowrap md:gap-x-4 md:px-5 md:py-0 glass:border-white/[0.06] glass:bg-[#0b0b0e]/70 glass:backdrop-blur-2xl"
       >
         <div className="flex shrink-0 cursor-pointer items-center gap-2" onClick={() => navigate('/')}>
-          <img src="/icon.png" alt="Sakuya" className="h-7 w-7" />
+          <img src="/icon-128.png" alt="Sakuya" className="h-7 w-7" />
           <div className="text-[15px] font-bold tracking-tight md:hidden lg:block glass:font-display glass:font-semibold">
             Sakuya<span className="text-accent glass:hidden">.</span>
           </div>

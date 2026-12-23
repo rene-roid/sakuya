@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'bun:test';
 
 // Release notes come from a Vite-only glob import; the registry only needs the component to exist.
-mock.module('../../lib/releases', () => ({ releases: [], compareVersions: () => 0 }));
+mock.module('../../lib/releases', () => ({ releases: [] }));
 
 const { ALL_SETTINGS_KEYS, KEYS_SET_ELSEWHERE, SECTIONS, SETTINGS, entryKeys, resolveSection, settingHref } =
   await import('./registry');
@@ -123,13 +123,7 @@ test('update, version, auto-update and restart find the About updates panel', ()
 });
 
 test('backup finds the Storage backup rows and the Jobs schedule, and trash finds the trash row', () => {
-  expect(ids('backup')).toEqual([
-    'schedule-backup',
-    'backup-now',
-    'backup-keep',
-    'backup-schedule',
-    'backup-list',
-  ]);
+  expect(ids('backup')).toEqual(['schedule-backup', 'backup-now', 'backup-keep', 'backup-schedule', 'backup-list']);
   expect(ids('restore')).toEqual(['remember-explore-filters', 'trash', 'backup-now']);
   expect(ids('trash')).toEqual(['trash']);
   expect(settingHref('trash')).toBe('/settings?tab=storage#trash');

@@ -5,7 +5,7 @@ import { useSelection } from '../hooks/useSelection';
 import { FilterToolbar } from './FilterToolbar';
 import { MediaGrid } from './MediaGrid';
 import { SelectionBar } from './SelectionBar';
-import { MediaViewer } from './MediaViewer';
+import { MediaViewer } from './LazyMediaViewer';
 import { DescribeNotice } from './DescribeNotice';
 
 /**

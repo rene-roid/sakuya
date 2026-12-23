@@ -8,7 +8,7 @@ import { characterLabelText, characterTag } from '../lib/characters';
 import { TagName, TagRenameInput } from '../components/TagName';
 import { Segmented } from '../components/Segmented';
 import { MediaGrid } from '../components/MediaGrid';
-import { MediaViewer } from '../components/MediaViewer';
+import { MediaViewer } from '../components/LazyMediaViewer';
 import { toast, toastError } from '../components/Toast';
 import { Crop, invalidateCharacters, NamePicker } from '../components/characters/NamePicker';
 import { useNameCharacter, useRejectDetection } from '../components/characters/actions';
@@ -174,11 +174,7 @@ export function Character() {
         {tab === 'media' ? (
           <CharacterMedia id={id} />
         ) : (
-          <Faces
-            character={character}
-            pickingCover={pickingCover}
-            onPickCover={(d) => cover.mutate(d.id)}
-          />
+          <Faces character={character} pickingCover={pickingCover} onPickCover={(d) => cover.mutate(d.id)} />
         )}
       </div>
 
@@ -198,7 +194,10 @@ export function Character() {
 
 function BackLink() {
   return (
-    <Link to="/characters" className="inline-flex items-center gap-0.5 text-[12.5px] font-semibold text-zinc-500 hover:text-zinc-200">
+    <Link
+      to="/characters"
+      className="inline-flex items-center gap-0.5 text-[12.5px] font-semibold text-zinc-500 hover:text-zinc-200"
+    >
       <ChevronLeft size={15} />
       Characters
     </Link>
