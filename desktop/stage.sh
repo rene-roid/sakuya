@@ -16,14 +16,16 @@ cp "$(bun -e 'console.log(process.execPath)')" "$out/bin/"
 
 cd "$out"
 # Hoisted: real folders instead of symlinks into node_modules/.bun, which an installer can't carry.
-bun install --frozen-lockfile --production --linker hoisted
+bun install --frozen-lockfile --production --linker hoisted --filter '@sakuya/server'
 # The workspace link is a symlink (a junction on Windows); swap it for a real copy.
 rm -rf node_modules/.bin node_modules/@sakuya
 mkdir -p node_modules/@sakuya
 cp -r ../../../packages/shared node_modules/@sakuya/shared
 
-# onnxruntime-node and ffprobe-static ship binaries for every OS; keep only this one's.
-os=$(bun -e 'console.log(process.platform)')
-for dir in node_modules/onnxruntime-node/bin/napi-v*/* node_modules/ffprobe-static/bin/*; do
-  [ "$(basename "$dir")" = "$os" ] || rm -rf "$dir"
+# onnxruntime-node and ffprobe-static ship binaries for every system; keep only this one's.
+keep=$(bun -e 'console.log(`${process.platform}/${process.arch}`)')
+for dir in node_modules/onnxruntime-node/bin/napi-v*/*/* node_modules/ffprobe-static/bin/*/*; do
+  case "$dir" in */"$keep") ;; *) rm -rf "$dir" ;; esac
 done
+# sharp for Alpine, which the desktop app never runs on.
+rm -rf node_modules/@img/*linuxmusl*

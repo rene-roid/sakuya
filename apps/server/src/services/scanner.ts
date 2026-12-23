@@ -2,7 +2,6 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
-import ffprobeStatic from 'ffprobe-static';
 import { eq, and } from 'drizzle-orm';
 import { db, schema } from '../db';
 import { IMAGE_EXTS, VIDEO_EXTS } from '../lib/config';
@@ -17,11 +16,9 @@ import { dispatchAfterScan } from './jobScheduler';
 import { tryConvertUgoiraZip } from './ugoira';
 import { computeDHash } from './perceptualHash';
 import { phashColumns } from '../lib/phashBands';
-import { run } from '../lib/run';
+import { run, FFPROBE_PATH } from '../lib/run';
 import { sidecarFor, syncSidecar } from './sidecar';
 import { refreshUsageCounts } from './tagger';
-
-const ffprobePath: string = ffprobeStatic.path;
 
 interface ProbeResult {
   width: number | null;
@@ -38,7 +35,7 @@ interface FfprobeOutput {
 }
 
 export async function probeVideo(filePath: string): Promise<ProbeResult> {
-  const json = await run(ffprobePath, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath]);
+  const json = await run(FFPROBE_PATH, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath]);
   const data = JSON.parse(json) as FfprobeOutput;
   const streams = data.streams ?? [];
   const video = streams.find((s) => s.codec_type === 'video');
