@@ -20,7 +20,7 @@ import { linkTag, recomputeImplied } from './tagRelations';
 import { refreshUsageCounts, upsertTag } from './tagger';
 import { thumbPathFor } from './thumbnailer';
 import { transcodePathFor } from './transcoder';
-import { unmountedFolder } from './unmounted';
+import { fileIdOf, unmountedFolder } from './unmounted';
 import { spritePathFor } from './videoSprite';
 
 export const TRASH_DIR = path.join(DATA_DIR, 'trash');
@@ -521,7 +521,12 @@ async function bringBackRow(id: number, row: TrashRow, snap: Snapshot, target: s
   try {
     sqlite.transaction(() => {
       const live = new Set((sqlite.query('PRAGMA table_info(media)').all() as { name: string }[]).map((c) => c.name));
-      const values: Record<string, unknown> = { ...snap.media, path: target, filename: path.basename(target) };
+      const values: Record<string, unknown> = {
+        ...snap.media,
+        path: target,
+        filename: path.basename(target),
+        file_id: snap.media.source === 'folder' ? fileIdOf(target, fs.statSync(target)) : null,
+      };
       if (!idFree) delete values.id;
       const columns = Object.keys(values).filter((c) => live.has(c));
       const inserted = sqlite

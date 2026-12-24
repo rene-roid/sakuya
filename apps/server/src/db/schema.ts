@@ -30,8 +30,6 @@ export const folders = sqliteTable('folders', {
   path: text('path').notNull(),
   status: text('status', { enum: ['pending', 'scanning', 'indexed', 'error'] }).notNull().default('pending'),
   createdAt: integer('created_at').notNull(),
-  // The filesystem it was on at its last scan (stat's st_dev).
-  device: integer('device'),
 });
 
 export const media = sqliteTable('media', {
@@ -48,6 +46,8 @@ export const media = sqliteTable('media', {
   thumbnailPath: text('thumbnail_path'),
   contentHash: text('content_hash'),
   mtime: integer('mtime'),
+  // '<device>:<inode>' at the last scan. See services/unmounted.ts.
+  fileId: text('file_id'),
   createdAt: integer('created_at').notNull(),
   indexedAt: integer('indexed_at'),
   taggedAt: integer('tagged_at'),

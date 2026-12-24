@@ -12,6 +12,7 @@ import { removeSprite } from './videoSprite';
 import { transcodePathFor } from './transcoder';
 import { removeMediaRows } from './mediaRemoval';
 import { characterCropDirFor } from './characters';
+import { chunkIds } from '../lib/mediaByIds';
 import { isUnder } from '../lib/paths';
 import { enqueueJob, eachWithProgress, FILE_WORKERS, type JobHandle } from './jobQueue';
 import { dispatchAfterScan } from './jobScheduler';
@@ -20,7 +21,7 @@ import { phashColumns } from '../lib/phashBands';
 import { run, FFPROBE_PATH, LOCAL_ONLY } from '../lib/run';
 import { sidecarFor, syncSidecar } from './sidecar';
 import { refreshUsageCounts } from './tagger';
-import { deviceOf, unmountedFolder } from './unmounted';
+import { deviceIn, deviceOf, fileIdOf, hiddenUnderMount, nearestFolder, unmountedFolder } from './unmounted';
 
 interface ProbeResult {
   width: number | null;
@@ -161,11 +162,10 @@ function isMissing(filePath: string): boolean {
 /**
  * The row a new file already has when it was renamed or moved on disk: same library, same content, and
  * nothing left at the old path. Indexing it as new would lose its likes, tags, boards and history to the
- * prune at the end of the scan. A file on a drive that isn't mounted hasn't moved: what turned up is a
- * copy of it.
+ * prune at the end of the scan.
  */
 function movedFrom(libraryId: number, contentHash: string, size: number, type: 'image' | 'video') {
-  const twins = db
+  return db
     .select()
     .from(schema.media)
     .where(
@@ -178,10 +178,7 @@ function movedFrom(libraryId: number, contentHash: string, size: number, type: '
       ),
     )
     .all()
-    .filter((row) => isMissing(row.path));
-  if (!twins.length) return undefined;
-  const roots = db.select().from(schema.folders).where(eq(schema.folders.libraryId, libraryId)).all();
-  return twins.find((row) => !roots.some((root) => unmountedFolder(row, root.path)));
+    .find((row) => isMissing(row.path));
 }
 
 /**
@@ -211,6 +208,7 @@ export async function indexFile(
     return null; // unchanged
   }
   const contentHash = await hashFile(filePath, stat.size);
+  const fileId = source === 'folder' ? fileIdOf(filePath, stat) : null;
   const existing = atPath ?? (source === 'folder' ? movedFrom(libraryId, contentHash, stat.size, type) : undefined);
   if (existing && existing.contentHash === contentHash && existing.thumbnailPath) {
     db.update(schema.media)
@@ -219,6 +217,7 @@ export async function indexFile(
         filename: path.basename(filePath),
         mtime: Math.round(stat.mtimeMs),
         sizeBytes: stat.size,
+        fileId,
       })
       .where(eq(schema.media.id, existing.id))
       .run();
@@ -242,6 +241,7 @@ export async function indexFile(
     contentHash,
     mtime: Math.round(stat.mtimeMs),
     indexedAt: now,
+    fileId,
   };
 
   let mediaId: number;
@@ -285,6 +285,39 @@ export async function indexFile(
   return mediaId;
 }
 
+/** What this scan learned about the devices the library's files are on. Moves are '<device before>><device now>'. */
+class SeenFiles {
+  private readonly moved = new Map<string, number>();
+  private readonly renumbered = new Set<string>();
+  /** The earliest row found on each device: how long the library has had files there. */
+  private readonly earliest = new Map<number | null, number>();
+
+  /** A file of an existing row, with its id at the last scan and now. */
+  add(rowId: number, before: string | null, now: string): void {
+    const [from, to] = [deviceIn(before), deviceIn(now)];
+    this.earliest.set(to, Math.min(rowId, this.earliest.get(to) ?? rowId));
+    if (from === to) return;
+    const move = `${from}>${to}`;
+    this.moved.set(move, (this.moved.get(move) ?? 0) + 1);
+    if (before?.split(':')[1] === now.split(':')[1]) this.renumbered.add(move);
+  }
+
+  /**
+   * Whether `missing` files last seen on device `from`, whose folder is on `to` now, were deleted. They were
+   * if it is the same device, or the same one under a new number (its files kept their inodes), or if most
+   * of the files are there too: a library moved to another drive. Otherwise their drive is away.
+   */
+  deleted(from: number | null, to: number, missing: number): boolean {
+    const move = `${from}>${to}`;
+    return from === to || this.renumbered.has(move) || (this.moved.get(move) ?? 0) >= (from === null ? 1 : missing);
+  }
+
+  /** Whether the library had files on `device` before it had this one. */
+  hadFilesOn(device: number, rowId: number): boolean {
+    return (this.earliest.get(device) ?? rowId) < rowId;
+  }
+}
+
 /**
  * Drop rows for files under `rootPath` that no longer exist. `walked` is every file this scan's
  * walk found; those are known to exist, so only the rest cost a filesystem check — a rescan of an
@@ -297,59 +330,71 @@ export async function indexFile(
  * restore them from, so those rows are withheld and the folder is flagged instead. A folder that
  * really was emptied can be detached from its library, which removes its rows.
  *
- * The same goes for a drive mounted somewhere inside the root (see unmountedFolder), and for a root that
- * is on another filesystem than when it was last scanned, or than when this scan began: a download saved
- * into an unmounted drive's folder leaves it with files, just not the ones that were there. A library
- * that really was moved to another drive has most of its files, and those are what tells the two apart.
+ * The same goes for a drive mounted somewhere inside the root (see unmountedFolder), and for files whose
+ * folder is on another device than they were (see SeenFiles): a download saved into the folder of an
+ * unmounted drive leaves it with files, just not the ones that were there. Once the drive is back, that
+ * download is the one missing: it is hidden under the drive, and goes.
  *
  * Rows under `nestedRoots`, deeper folders of the same library, belong to those folders, so an
  * unmounted inner folder gets its own guard instead of being pruned through the outer one.
  */
 async function pruneMissing(
   libraryId: number,
-  root: { id: number; path: string },
+  rootPath: string,
   nestedRoots: string[],
   rootHasFiles: boolean,
   walked: Set<string>,
-  deviceBefore: number | null,
+  seenFiles: SeenFiles,
 ): Promise<{ removed: number; withheld: number; unmounted: string[] }> {
+  const { id, path: file, indexedAt, fileId } = schema.media;
   const rows = db
-    .select({ id: schema.media.id, path: schema.media.path, indexedAt: schema.media.indexedAt })
+    .select({ id, path: file, indexedAt, fileId })
     .from(schema.media)
     .where(and(eq(schema.media.libraryId, libraryId), eq(schema.media.source, 'folder')))
     .all()
-    .filter((row) => isUnder(row.path, root.path) && !nestedRoots.some((nested) => isUnder(row.path, nested)));
-  const device = deviceOf(root.path);
-  const leftMidScan = deviceBefore !== null && device !== deviceBefore;
-  const gone: number[] = [];
+    .filter((row) => isUnder(row.path, rootPath) && !nestedRoots.some((nested) => isUnder(row.path, nested)));
+  const missing: typeof rows = [];
+  for (const row of rows) {
+    if (walked.has(row.path)) continue;
+    await fs.access(row.path).catch((err) => isGone(err) && missing.push(row));
+  }
+
+  // Asked only now that the list is complete: a drive that left while it was made shows up here.
   const unmounted = new Set<string>();
   const seen = new Map<string, number | null>();
-  let withheld = 0;
-  for (const row of rows) {
-    // Found by the walk, so it is there, unless the drive has gone since.
-    if (!leftMidScan && walked.has(row.path)) continue;
-    try {
-      await fs.access(row.path);
-    } catch (err) {
-      if (!isGone(err)) continue;
-      const mountPoint = unmountedFolder(row, root.path, seen);
-      if (mountPoint) {
-        unmounted.add(mountPoint);
-        withheld++;
-      } else gone.push(row.id);
+  const byMove = new Map<string, { from: number | null; to: number; files: { id: number; path: string; dir: string }[] }>();
+  for (const row of missing) {
+    const dir = nearestFolder(row.path, rootPath);
+    const to = dir === null ? null : deviceOf(dir);
+    if (dir === null || to === null) {
+      unmounted.add(rootPath);
+      continue;
+    }
+    const mountPoint = unmountedFolder(row, rootPath, seen);
+    if (mountPoint) {
+      unmounted.add(mountPoint);
+      continue;
+    }
+    const from = deviceIn(row.fileId);
+    const group = byMove.get(`${from}>${to}`) ?? { from, to, files: [] };
+    group.files.push({ id: row.id, path: row.path, dir });
+    byMove.set(`${from}>${to}`, group);
+  }
+  const gone: { id: number; path: string }[] = [];
+  for (const { from, to, files } of byMove.values()) {
+    const deleted = seenFiles.deleted(from, to, files.length);
+    for (const file of files) {
+      if (deleted || (seenFiles.hadFilesOn(to, file.id) && hiddenUnderMount(file.dir, from))) gone.push(file);
+      else unmounted.add(file.dir);
     }
   }
-  const missing = gone.length + withheld;
-  const lastDevice = (
-    sqlite.query('SELECT device FROM folders WHERE id = ?').get(root.id) as { device: number | null } | null
-  )?.device;
-  const otherDrive = lastDevice != null && device !== lastDevice && missing > rows.length - missing;
-  if (gone.length > 0 && (leftMidScan || otherDrive || (!rootHasFiles && missing === rows.length))) {
-    return { removed: 0, withheld: missing, unmounted: [root.path] };
+  if (gone.length && !rootHasFiles && missing.length === rows.length) {
+    return { removed: 0, withheld: missing.length, unmounted: [rootPath] };
   }
-  await removeMediaRows(gone);
-  if (device !== null && !otherDrive) sqlite.query('UPDATE folders SET device = ? WHERE id = ?').run(device, root.id);
-  return { removed: gone.length, withheld, unmounted: [...unmounted] };
+  // Looked at once more: a drive that came back in the meantime has its files again.
+  const removed = gone.filter((file) => isMissing(file.path)).map((file) => file.id);
+  await removeMediaRows(removed);
+  return { removed: removed.length, withheld: missing.length - gone.length, unmounted: [...unmounted] };
 }
 
 /**
@@ -423,7 +468,6 @@ export function enqueueScanJob(libraryId: number) {
       // so it may never reach them. The Set drops the files both walks found.
       const found: string[] = [];
       const jsonFiles = new Set<string>();
-      const devices = new Map(libFolders.map((folder) => [folder.id, deviceOf(folder.path)]));
       for (const folder of libFolders) await walk(folder.path, found, jsonFiles);
       const files = [...new Set(found)];
       job.update({ total: files.length, log: `Found ${files.length} files, indexing…` });
@@ -431,17 +475,29 @@ export function enqueueScanJob(libraryId: number) {
       // Read once up front, so a rescan costs one stat per unchanged file instead of a query each.
       const known = new Map(
         (
-          sqlite.query('SELECT path, mtime, size_bytes AS size FROM media WHERE library_id = ?').all(libraryId) as {
+          sqlite
+            .query('SELECT id, path, mtime, size_bytes AS size, file_id AS fileId FROM media WHERE library_id = ?')
+            .all(libraryId) as {
+            id: number;
             path: string;
             mtime: number | null;
             size: number;
+            fileId: string | null;
           }[]
         ).map((row) => [row.path, row]),
       );
+      const seenFiles = new SeenFiles();
+      const folderDevices: Parameters<typeof fileIdOf>[2] = new Map();
+      const newIds: [fileId: string, id: number][] = [];
       const unchanged = async (file: string) => {
         const row = known.get(file);
         const stat = row && (await fs.stat(file).catch(() => null));
-        return !!stat && row.mtime === Math.round(stat.mtimeMs) && row.size === stat.size;
+        if (!stat) return false;
+        const same = row.mtime === Math.round(stat.mtimeMs) && row.size === stat.size;
+        const fileId = fileIdOf(file, stat, folderDevices);
+        if (fileId) seenFiles.add(row.id, row.fileId, fileId);
+        if (fileId && fileId !== row.fileId && same) newIds.push([fileId, row.id]); // indexFile writes a changed one's
+        return same;
       };
       // Files are indexed side by side, so whichever finishes first is inserted first. A time taken
       // when a file's turn starts keeps "Recent" in the order the folder listed them.
@@ -464,6 +520,11 @@ export function enqueueScanJob(libraryId: number) {
         FILE_WORKERS,
       );
       refreshUsageCounts([...sidecarTags]);
+      const setFileId = sqlite.prepare('UPDATE media SET file_id = ? WHERE id = ?');
+      for (const part of chunkIds(newIds)) {
+        sqlite.transaction(() => part.forEach((entry) => setFileId.run(...entry)))();
+        await Bun.sleep(0);
+      }
 
       const unreachable: string[] = [];
       let withheld = 0;
@@ -471,7 +532,7 @@ export function enqueueScanJob(libraryId: number) {
       for (const folder of libFolders) {
         const nested = nestedIn(folder);
         const rootHasFiles = files.some((file) => isUnder(file, folder.path) && !nested.some((n) => isUnder(file, n)));
-        const result = await pruneMissing(libraryId, folder, nested, rootHasFiles, walked, devices.get(folder.id)!);
+        const result = await pruneMissing(libraryId, folder.path, nested, rootHasFiles, walked, seenFiles);
         pruned += result.removed;
         withheld += result.withheld;
         unreachable.push(...result.unmounted);
@@ -491,7 +552,7 @@ export function enqueueScanJob(libraryId: number) {
         throw new Error(
           `${summary}. Kept ${withheld} items: their files under ${unreachable.join(', ')} are missing, ` +
             `which looks like an unmounted drive or wrong path rather than deleted files. ` +
-            `If they really are gone, remove the folder from the library.`,
+            `If they really are gone, delete them here or remove the folder from the library.`,
         );
       }
       return `Completed. ${summary}.`;

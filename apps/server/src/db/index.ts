@@ -79,8 +79,7 @@ CREATE TABLE IF NOT EXISTS folders (
   library_id INTEGER NOT NULL,
   path TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending',
-  created_at INTEGER NOT NULL,
-  device INTEGER
+  created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS media (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -120,7 +119,8 @@ CREATE TABLE IF NOT EXISTS media (
   phash_b6 INTEGER,
   phash_b7 INTEGER,
   source_url TEXT,
-  sidecar_mtime INTEGER
+  sidecar_mtime INTEGER,
+  file_id TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS media_path_idx ON media(path);
 -- (library_id, created_at) rather than library_id alone: browsing a library sorts by created_at,
@@ -398,8 +398,8 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 49, sql: 'ALTER TABLE media ADD COLUMN thumb_at INTEGER' },
   // The search index held full paths; emptied here, it is rebuilt with searchPathSql() below.
   { version: 50, sql: 'DROP TABLE media_fts; CREATE VIRTUAL TABLE media_fts USING fts5(path, tags)' },
-  // The filesystem a folder was on at its last scan, which tells an unmounted drive from deleted files.
-  { version: 51, sql: 'ALTER TABLE folders ADD COLUMN device INTEGER' },
+  // Which file on which filesystem a row was last seen as: tells an unmounted drive from deleted files.
+  { version: 51, sql: 'ALTER TABLE media ADD COLUMN file_id TEXT' },
   // Where a restore is putting the file, so one cut short by a killed server can be finished.
   { version: 52, sql: 'ALTER TABLE trash ADD COLUMN restoring_to TEXT' },
 ];
