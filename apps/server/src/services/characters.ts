@@ -72,16 +72,6 @@ export function unscannedMediaIds(libraryId?: number): number[] {
   return rows.map((r) => r.id);
 }
 
-function unscannedCount(): number {
-  return (
-    sqlite
-      .query(
-        `SELECT COUNT(*) AS c FROM media m WHERE NOT EXISTS (SELECT 1 FROM character_scans s WHERE s.media_id = m.id)`,
-      )
-      .get() as { c: number }
-  ).c;
-}
-
 export function characterStatus(): CharacterModelStatus {
   const downloading = characterModelsDownloading();
   const ready = !downloading && characterModelsReady();
@@ -90,7 +80,8 @@ export function characterStatus(): CharacterModelStatus {
     status: downloading ? 'downloading' : ready ? 'ready' : 'absent',
     enabled: characterDetectionEnabled(),
     modelSizeBytes: ready ? characterModelBytes() : null,
-    pendingCount: unscannedCount(),
+    // A scan mark goes when its media does, so what is left over has not been scanned.
+    pendingCount: count('SELECT COUNT(*) AS c FROM media') - count('SELECT COUNT(*) AS c FROM character_scans'),
     detectionCount: count('SELECT COUNT(*) AS c FROM character_detections'),
     characterCount: count('SELECT COUNT(*) AS c FROM characters'),
   };

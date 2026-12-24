@@ -304,6 +304,8 @@ CREATE TABLE IF NOT EXISTS media_embeddings (
   embedding BLOB NOT NULL,
   created_at INTEGER NOT NULL
 );
+-- Counting the rows of a model through the table itself reads every embedding.
+CREATE INDEX IF NOT EXISTS media_embeddings_model_idx ON media_embeddings(model, created_at);
 -- Discover steering. Keyed by tag name rather than id: a cleanup prunes unused tag rows, and a
 -- mute has to survive the tag coming back on the next tag run.
 CREATE TABLE IF NOT EXISTS tag_preferences (

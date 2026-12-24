@@ -278,13 +278,17 @@ export function enqueueBatch(opts: {
 }
 
 export function listBatches(): DownloadBatchWithItems[] {
-  const batches = db.select().from(schema.downloadBatches).all();
-  return batches
+  const batches: DownloadBatchWithItems[] = db
+    .select()
+    .from(schema.downloadBatches)
+    .all()
     .sort((a, b) => b.createdAt - a.createdAt)
-    .map((b) => ({
-      ...b,
-      items: db.select().from(schema.downloadItems).where(eq(schema.downloadItems.batchId, b.id)).all(),
-    }));
+    .map((b) => ({ ...b, items: [] }));
+  const byId = new Map(batches.map((b) => [b.id, b]));
+  for (const item of db.select().from(schema.downloadItems).orderBy(schema.downloadItems.id).all()) {
+    byId.get(item.batchId)?.items.push(item);
+  }
+  return batches;
 }
 
 export function listItemLogs(itemId: number, afterId = 0): DownloadLogLine[] {
