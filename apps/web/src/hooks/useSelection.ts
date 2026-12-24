@@ -13,6 +13,13 @@ export interface SelectionApi {
   replace: (ids: number[]) => void;
 }
 
+/** The ids from the card `anchorId` to the one at `index`, or null when the anchor is no longer listed. */
+export function idsBetween(items: Media[], anchorId: number, index: number): number[] | null {
+  const anchor = items.findIndex((item) => item.id === anchorId);
+  if (anchor < 0) return null;
+  return items.slice(Math.min(anchor, index), Math.max(anchor, index) + 1).map((item) => item.id);
+}
+
 /**
  * Multi-select state for a media grid.
  *
@@ -26,6 +33,7 @@ export interface SelectionApi {
 export function useSelection(items: Media[], resetKey: string): SelectionApi {
   const [active, setActive] = useState(false);
   const [ids, setIds] = useState<Set<number>>(new Set());
+  // An id rather than an index: new files or a deletion shift the cards between two clicks.
   const anchorRef = useRef<number | null>(null);
 
   const clear = useCallback(() => {
@@ -57,20 +65,10 @@ export function useSelection(items: Media[], resetKey: string): SelectionApi {
       const item = items[index];
       if (!item) return;
       const anchor = anchorRef.current;
-      if (shift && anchor !== null && anchor !== index) {
-        // Range extension adds rather than toggles, matching file-manager behaviour.
-        const [from, to] = anchor < index ? [anchor, index] : [index, anchor];
-        setIds((prev) => {
-          const next = new Set(prev);
-          for (let i = from; i <= to; i++) {
-            const row = items[i];
-            if (row) next.add(row.id);
-          }
-          return next;
-        });
-        return;
-      }
-      anchorRef.current = index;
+      const range = shift && anchor !== null && anchor !== item.id && idsBetween(items, anchor, index);
+      // Range extension adds rather than toggles, matching file-manager behaviour.
+      if (range) return setIds((prev) => new Set([...prev, ...range]));
+      anchorRef.current = item.id;
       toggle(item.id);
     },
     [items, toggle],
