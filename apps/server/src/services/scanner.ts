@@ -401,7 +401,7 @@ export function enqueueGifReclassifyJob(toVideo: boolean) {
 
 export function enqueueScanJob(libraryId: number) {
   const lib = db.select().from(schema.libraries).where(eq(schema.libraries.id, libraryId)).get();
-  if (!lib) throw new Error('Library not found');
+  if (!lib) throw Object.assign(new Error('Library not found'), { status: 404 });
   return enqueueJob(
     'scan',
     `Scan: ${lib.name}`,

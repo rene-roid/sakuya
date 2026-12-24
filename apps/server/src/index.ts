@@ -13,6 +13,7 @@ import {
 } from './lib/config';
 import { describeLimits } from './lib/limits';
 import { resetInterrupted } from './db';
+import { localUrl } from './lib/http';
 import { killChildren } from './lib/run';
 import { clearMoveLeftovers } from './lib/storage';
 import { librariesRouter } from './routes/libraries';
@@ -112,7 +113,8 @@ const server = app.listen(port, host, async () => {
   clearStaleFrames();
   clearStaleTranscodes();
   if (!DATA_DIR_PINNED) clearMoveLeftovers([HOME_DATA_DIR, LOCAL_DATA_DIR]);
-  console.log(`Sakuya server listening on http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
+  // The desktop app opens the address it reads here.
+  console.log(`Sakuya server listening on ${localUrl(host, port)}`);
   if (host === '127.0.0.1') console.log('Bound to loopback only. Set server.host to 0.0.0.0 to serve other machines.');
   console.log(`Config: ${CONFIG_FILE}`);
   console.log(`Data dir: ${DATA_DIR}`);

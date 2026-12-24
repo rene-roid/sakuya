@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { decodeCursor, encodeCursor, intParam, sanitizeFilename } from './http';
+import { decodeCursor, encodeCursor, intParam, localUrl, sanitizeFilename } from './http';
 
 const status = (fn: () => unknown) => {
   try {
@@ -19,6 +19,17 @@ describe('intParam', () => {
   test('anything else is a 400', () => {
     for (const bad of ['-1', '1.5', 'abc', 'NaN', 'Infinity', '1e400']) expect(status(() => intParam(bad))).toBe(400);
   });
+});
+
+test('localUrl is an address a browser can open, whatever the server is bound to', () => {
+  const hosts = ['127.0.0.1', '0.0.0.0', '::', '::1', '192.168.1.5'];
+  expect(hosts.map((host) => new URL(localUrl(host, 3777)).host)).toEqual([
+    '127.0.0.1:3777',
+    'localhost:3777',
+    'localhost:3777',
+    '[::1]:3777',
+    '192.168.1.5:3777',
+  ]);
 });
 
 describe('cursors', () => {

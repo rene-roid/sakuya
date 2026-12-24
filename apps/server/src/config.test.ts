@@ -80,6 +80,13 @@ describe('loading', () => {
     expect(() => loadConfig({ env })).toThrow('sakuya.config.json');
   });
 
+  test('a byte order mark, which Notepad and PowerShell add, is not a syntax error', () => {
+    const { dir, env } = scratch({ 'sakuya.config.json': '\uFEFF{ "server": { "port": 4000 } }' });
+    expect(loadConfig({ env }).config.server.port).toBe(4000);
+    writeAuthConfig(path.join(dir, 'sakuya.config.json'), { enabled: true, secret: 'pw' });
+    expect(loadConfig({ env }).config).toMatchObject({ server: { port: 4000 }, auth: { enabled: true } });
+  });
+
   test('a login left off warns when a password is set or the network can reach the server', () => {
     const { warnings } = loadConfig(withFile({ server: { host: '0.0.0.0' }, auth: { secret: 'pw' } }));
     expect(warnings.some((w) => w.includes('auth.secret is set'))).toBe(true);

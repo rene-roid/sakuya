@@ -8,6 +8,12 @@ export function wrap(fn: (req: ExpressRequest, res: Response, next: NextFunction
   };
 }
 
+/** Where this machine reaches a server bound to `host`. */
+export function localUrl(host: string, port: number): string {
+  if (host === '0.0.0.0' || host === '::') host = 'localhost';
+  return `http://${host.includes(':') ? `[${host}]` : host}:${port}`;
+}
+
 export function intParam(value: string): number {
   const n = Number(value);
   if (!Number.isInteger(n) || n < 0) throw Object.assign(new Error('Invalid id'), { status: 400 });
@@ -56,7 +62,9 @@ export async function readFormData(req: ExpressRequest) {
     headers: { 'content-type': req.headers['content-type'] ?? '' },
     body: Buffer.concat(chunks),
   });
-  return request.formData();
+  return request.formData().catch((err: Error) => {
+    throw Object.assign(err, { status: 400 });
+  });
 }
 
 /** The File parts of a form field; string parts are dropped. */

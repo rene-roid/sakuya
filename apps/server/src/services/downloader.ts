@@ -39,7 +39,7 @@ function getItem(id: number) {
 
 function getItemOrThrow(id: number) {
   const item = getItem(id);
-  if (!item) throw new Error('Item not found');
+  if (!item) throw Object.assign(new Error('Item not found'), { status: 404 });
   return item;
 }
 

@@ -218,3 +218,14 @@ test('another website cannot write, the app and other clients can', async () => 
   expect(await plain({ Origin: 'http://192.168.1.5:3777', 'X-Sakuya': '1' })).toBe(200);
   expect(await plain({})).toBe(200);
 });
+
+test('asking for something that is not there, or in a shape that makes no sense, is never a server error', async () => {
+  for (const [method, url, body, status] of [
+    ['POST', '/api/libraries/999999/scan', {}, 404],
+    ['POST', '/api/downloader/items/999999/pause', {}, 404],
+    ['DELETE', '/api/downloader/items/999999', undefined, 404],
+    ['POST', '/api/uploads', { not: 'a form' }, 400],
+  ] as const) {
+    expect([url, (await send(method, url, body)).status]).toEqual([url, status]);
+  }
+});
