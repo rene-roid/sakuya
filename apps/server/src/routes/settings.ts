@@ -7,6 +7,7 @@ import { sqlite, db, schema } from '../db';
 import { wrap } from '../lib/http';
 import { DEFAULTS, MIN_THRESHOLD, getAllSettings, getSetting, setSetting, gifsAsVideos } from '../lib/settings';
 import { THUMBS_DIR, DB_PATH, APP_VERSION, DATA_DIR, DATA_DIR_PINNED, HOME_DATA_DIR, LOCAL_DATA_DIR } from '../lib/config';
+import { killChildren } from '../lib/run';
 import { migrateDataDir } from '../lib/storage';
 import { enqueueBulkThumbnailRegenerate } from '../services/thumbnailer';
 import { enqueueBulkTranscodeCheck } from '../services/transcoder';
@@ -123,6 +124,8 @@ settingsRouter.post(
 
     // ponytail: no request draining — single-user local app, so any query still in flight after the
     // close below just errors out and the forced restart clears it. Add a drain if this ever goes multi-user.
+    // Downloads and encoders would go on writing to the old folder, and outlive the restart.
+    killChildren();
     sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     sqlite.close();
     try {

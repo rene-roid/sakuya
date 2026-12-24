@@ -1,10 +1,20 @@
 import path from 'node:path';
 import express from 'express';
 import sharp from 'sharp';
-import { CONFIG, DATA_DIR, CONFIG_FILE, LIMITS, LIMITS_REPORT } from './lib/config';
+import {
+  CONFIG,
+  CONFIG_FILE,
+  DATA_DIR,
+  DATA_DIR_PINNED,
+  HOME_DATA_DIR,
+  LIMITS,
+  LIMITS_REPORT,
+  LOCAL_DATA_DIR,
+} from './lib/config';
 import { describeLimits } from './lib/limits';
 import { resetInterrupted } from './db';
 import { killChildren } from './lib/run';
+import { clearMoveLeftovers } from './lib/storage';
 import { librariesRouter } from './routes/libraries';
 import { mediaRouter } from './routes/media';
 import { discoverRouter } from './routes/discover';
@@ -101,6 +111,7 @@ const server = app.listen(port, host, async () => {
   resetInterrupted();
   clearStaleFrames();
   clearStaleTranscodes();
+  if (!DATA_DIR_PINNED) clearMoveLeftovers([HOME_DATA_DIR, LOCAL_DATA_DIR]);
   console.log(`Sakuya server listening on http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
   if (host === '127.0.0.1') console.log('Bound to loopback only. Set server.host to 0.0.0.0 to serve other machines.');
   console.log(`Config: ${CONFIG_FILE}`);

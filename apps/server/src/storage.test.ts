@@ -7,7 +7,7 @@ import { useTestConfig } from './testConfig';
 // Importing the database gives a data dir with today's schema to copy.
 const root = useTestConfig('storage');
 const { sqlite } = await import('./db');
-const { migrateDataDir, relocateMovedUploads } = await import('./lib/storage');
+const { clearMoveLeftovers, migrateDataDir, relocateMovedUploads } = await import('./lib/storage');
 
 let count = 0;
 /** A data dir with one upload, a library cover inside it and a file from a folder elsewhere. */
@@ -75,6 +75,47 @@ describe('migrateDataDir', () => {
     expect(() => migrateDataDir(from, path.join(from, '.'))).toThrow(/same folder/);
     expect(fs.existsSync(path.join(from, 'tbge.db'))).toBe(true);
   });
+});
+
+test.skipIf(process.getuid?.() === 0)('a source that cannot be deleted still leaves its place, so the next start uses the copy', () => {
+  // Whether the home folder exists is what picks the data dir at the next start (resolveDataDir).
+  const from = makeDataDir();
+  const to = path.join(root, 'cut-cleanup');
+  const stuck = path.join(from, 'thumbnails');
+  fs.chmodSync(stuck, 0o555);
+  try {
+    migrateDataDir(from, to);
+    expect(fs.existsSync(from)).toBe(false);
+    expect(pathsIn(to).media[0]).toBe(path.join(to, 'uploads', 'x.png'));
+    expect(fs.existsSync(`${from}.moved`)).toBe(true);
+  } finally {
+    for (const dir of [stuck, path.join(`${from}.moved`, 'thumbnails')]) if (fs.existsSync(dir)) fs.chmodSync(dir, 0o755);
+  }
+
+  // What a move that was cut short left behind goes at the next start.
+  fs.mkdirSync(`${from}.partial`);
+  clearMoveLeftovers([from]);
+  expect([`${from}.moved`, `${from}.partial`].filter((dir) => fs.existsSync(dir))).toEqual([]);
+});
+
+test('files of a folder inside the data dir keep their searchable path when it moves', () => {
+  const from = makeDataDir();
+  const to = path.join(root, 'searchable');
+  const db = new Database(path.join(from, 'tbge.db'));
+  const pics = path.join(from, 'downloader', 'pics');
+  db.query(`INSERT INTO folders (library_id, path, created_at) VALUES (1, ?, 0)`).run(pics);
+  db.query(
+    `INSERT INTO media (id, library_id, source, path, filename, type, created_at) VALUES (77, 1, 'folder', ?, 'z.png', 'image', 0)`,
+  ).run(path.join(pics, 'z.png'));
+  const indexed = (dir: Database) => (dir.query('SELECT path FROM media_fts WHERE rowid = 77').get() as { path: string }).path;
+  const before = indexed(db);
+  expect(before).toStartWith(`pics${path.sep}z.png`);
+  db.close();
+
+  migrateDataDir(from, to);
+  const moved = new Database(path.join(to, 'tbge.db'));
+  expect(indexed(moved)).toBe(before);
+  moved.close();
 });
 
 test('a path another row already has is left alone instead of failing the start', () => {

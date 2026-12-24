@@ -2,15 +2,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
 
-/** Columns holding an absolute path that can point inside the data dir. */
+/**
+ * Columns holding an absolute path that can point inside the data dir. Folders come before media: the
+ * trigger that keeps the search index looks up the folder a file's new path is in.
+ */
 const PATH_COLUMNS: [table: string, column: string][] = [
+  ['folders', 'path'],
   ['media', 'path'],
   ['libraries', 'custom_image_path'],
-  ['folders', 'path'],
   ['download_cookies', 'stored_path'],
   ['download_batches', 'folder_path'],
   ['download_files', 'path'],
   ['trash', 'original_path'],
+  ['trash', 'restoring_to'],
 ];
 
 /**
@@ -62,19 +66,37 @@ function moveInto(from: string, to: string): void {
   fs.rmSync(from, { recursive: true, force: true });
 }
 
+const stagingFor = (dir: string) => `${path.resolve(dir)}.partial`;
+const movedAside = (dir: string) => `${path.resolve(dir)}.moved`;
+
+/** Delete what a data dir move that was cut short left next to `dirs`: an unfinished copy, or an old original. */
+export function clearMoveLeftovers(dirs: string[]): void {
+  for (const dir of dirs) {
+    for (const leftover of [stagingFor(dir), movedAside(dir)]) {
+      try {
+        fs.rmSync(leftover, { recursive: true, force: true });
+      } catch (err) {
+        console.warn(`[sakuya] could not delete ${leftover}, which is no longer used: ${(err as Error).message}`);
+      }
+    }
+  }
+}
+
 /**
  * Copy a whole data dir to a new location, then delete the original. The caller must checkpoint and
  * close the SQLite handle first, otherwise the copied DB can land mid-transaction.
  *
  * Copy-then-delete rather than rename: home and the repo often sit on different filesystems, where
  * rename() fails outright. The copy is built next to the target and moved into place once complete,
- * because the target's existence alone decides which data dir the next start uses (resolveDataDir).
+ * because the target's existence alone decides which data dir the next start uses (resolveDataDir). For
+ * the same reason the original is renamed out of the way before it is deleted: half of it left in the home
+ * folder would be opened as an empty library.
  */
 export function migrateDataDir(from: string, to: string): void {
   if (path.resolve(from) === path.resolve(to)) throw new Error('Source and target are the same folder');
   if (fs.existsSync(path.join(to, 'tbge.db'))) throw new Error(`${to} already holds a Sakuya database`);
 
-  const staging = `${path.resolve(to)}.partial`;
+  const staging = stagingFor(to);
   fs.rmSync(staging, { recursive: true, force: true });
   try {
     fs.mkdirSync(staging, { recursive: true });
@@ -100,5 +122,8 @@ export function migrateDataDir(from: string, to: string): void {
     throw err;
   }
 
-  fs.rmSync(from, { recursive: true, force: true });
+  const aside = movedAside(from);
+  fs.rmSync(aside, { recursive: true, force: true });
+  fs.renameSync(from, aside);
+  clearMoveLeftovers([from]);
 }
