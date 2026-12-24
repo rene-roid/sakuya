@@ -19,7 +19,9 @@ function storedPositions(): Record<string, number> {
  * still too short. Changes to the query alone (filters) leave the scroll where it is.
  */
 export function useScrollRestoration() {
-  const { key, pathname } = useLocation();
+  const { key: historyKey, pathname } = useLocation();
+  // Every page the browser itself loads gets the key "default", whichever page it is.
+  const key = historyKey === 'default' ? pathname : historyKey;
   const type = useNavigationType();
   const positions = useRef<Record<string, number>>();
   positions.current ??= storedPositions();
@@ -49,7 +51,10 @@ export function useScrollRestoration() {
     const samePage = lastPathname.current === pathname;
     lastPathname.current = pathname;
     // Leaves a scroll already under way alone: Explore puts its remembered filters back right after opening.
-    if (type !== 'POP' && samePage) return;
+    if (type !== 'POP' && samePage) {
+      positions.current![key] = window.scrollY;
+      return;
+    }
     cancel.current();
     if (type !== 'POP') document.documentElement.removeAttribute('data-nav-hidden');
     const target = type === 'POP' ? (positions.current![key] ?? 0) : 0;

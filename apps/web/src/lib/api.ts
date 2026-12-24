@@ -78,7 +78,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const isForm = typeof FormData !== 'undefined' && init?.body instanceof FormData;
   const res = await fetch(path, {
     ...init,
-    headers: init?.body && !isForm ? { 'Content-Type': 'application/json', ...init?.headers } : init?.headers,
+    // X-Sakuya tells the server the request comes from this app (see refuseCrossSiteWrites).
+    headers: { 'X-Sakuya': '1', ...(init?.body && !isForm && { 'Content-Type': 'application/json' }), ...init?.headers },
   });
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith('/api/auth/')) onUnauthorized?.();

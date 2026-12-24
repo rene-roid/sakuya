@@ -95,14 +95,13 @@ export function MediaGrid({
 
   useEffect(() => {
     const lastRow = virtualRows[virtualRows.length - 1];
-    if (!lastRow) return;
-    if (lastRow.index >= rowCount - 3 && hasNextPage && !isFetchingNextPage) {
-      fetchNextPage();
-    }
+    // No rows with more to come: everything loaded so far was deleted.
+    const nearEnd = lastRow ? lastRow.index >= rowCount - 3 : rowCount === 0;
+    if (nearEnd && hasNextPage && !isFetchingNextPage) fetchNextPage();
   }, [virtualRows, rowCount, hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   if (error && items.length === 0) return <LoadError error={error} onRetry={onRetry} />;
-  if (!isLoading && items.length === 0) {
+  if (!isLoading && items.length === 0 && !hasNextPage) {
     if (empty) return <>{empty}</>;
     return (
       <div className="flex flex-col items-center justify-center py-20 text-zinc-500">

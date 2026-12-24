@@ -44,7 +44,9 @@ export function UploadButton({ library }: { library: Library | undefined }) {
 // Dragging a picture out of the page carries it as a file too, and dropping it back would upload a copy.
 let dragFromPage = false;
 addEventListener('dragstart', () => (dragFromPage = true));
-// There are no pointer events during a drag, so the next one means it is over.
+addEventListener('dragend', () => (dragFromPage = false));
+// A card scrolled out of the list mid-drag never says dragend. There are no pointer events during a
+// drag, so the next one means it is over.
 addEventListener('pointermove', () => (dragFromPage = false));
 
 const hasFiles = (e: DragEvent) => !dragFromPage && e.dataTransfer.types.includes('Files');

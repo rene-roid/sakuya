@@ -12,7 +12,8 @@ export function useModalDialog(onClose?: () => void): RefObject<HTMLDialogElemen
     onCloseRef.current = onClose;
   });
   useLayoutEffect(() => {
-    const dialog = ref.current!;
+    const dialog = ref.current;
+    if (!dialog) return;
     const root = document.documentElement;
     let unmounting = false;
     // Chromium closes a dialog on a second Escape in a row even though `cancel` was prevented.

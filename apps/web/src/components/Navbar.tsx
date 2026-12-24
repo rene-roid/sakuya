@@ -259,14 +259,17 @@ export function Navbar() {
               exploring ? filterActions.addTag(tag) : navigate(`/explore?tags=${encodeURIComponent(tag)}`)
             }
             onRemoveTag={filterActions.removeTag}
-            onFreeText={(q) => navigate(`/explore?q=${encodeURIComponent(q)}`)}
+            onFreeText={(q) => (exploring ? filterActions.addQ(q) : navigate(`/explore?q=${encodeURIComponent(q)}`))}
             placeholder="Search tags, filenames, folders..."
             describe={
               describeEnabled
                 ? {
                     active: describing,
                     onToggle: () => setDescribing((on) => !on),
-                    onSubmit: (text) => navigate(`/explore?describe=${encodeURIComponent(text)}`),
+                    onSubmit: (text) =>
+                      exploring
+                        ? filterActions.setDescribe(text)
+                        : navigate(`/explore?describe=${encodeURIComponent(text)}`),
                   }
                 : undefined
             }

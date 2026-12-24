@@ -35,7 +35,7 @@ function staleKeys(type: JobType): string[] {
         'tagger',
         'semantic-status',
         'character-status',
-        ...(type === 'characters' ? ['characters', 'character', 'character-media', 'media-detections'] : []),
+        ...(type === 'characters' ? ['characters', 'character', 'character-media', 'character-faces', 'media-detections'] : []),
       ];
   }
 }
