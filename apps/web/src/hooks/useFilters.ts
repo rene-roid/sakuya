@@ -29,14 +29,16 @@ export interface FilterActions {
   clearFilters(): void;
 }
 
+const oneOf = <T extends string>(value: string | null, allowed: readonly T[]) => allowed.find((v) => v === value);
+
+/** Reads the address bar, where anything can be typed: a value the server would refuse counts as absent. */
 export function parseFilters(params: URLSearchParams, fixedLibraryId?: number): FilterState {
-  const typeParam = (params.get('type') as 'image' | 'video' | null) ?? 'all';
-  const sort = (params.get('sort') as SortMode | null) ?? 'recent';
-  const dir = (params.get('dir') as 'asc' | 'desc' | null) ?? defaultDir(sort);
-  const libParam = params.get('library');
+  const type = oneOf(params.get('type'), ['image', 'video']);
+  const sort = oneOf(params.get('sort'), ['recent', 'name', 'size', 'random']) ?? 'recent';
+  const dir = oneOf(params.get('dir'), ['asc', 'desc']) ?? defaultDir(sort);
   return {
-    typeParam: typeParam === 'image' || typeParam === 'video' ? typeParam : 'all',
-    type: typeParam === 'image' || typeParam === 'video' ? typeParam : undefined,
+    typeParam: type ?? 'all',
+    type,
     sort,
     dir,
     seed: Number(params.get('seed') ?? 1) || 1,
@@ -44,7 +46,7 @@ export function parseFilters(params: URLSearchParams, fixedLibraryId?: number): 
     liked: params.get('liked') === '1',
     q: params.getAll('q').filter(Boolean),
     describe: params.get('describe')?.trim() || undefined,
-    libraryId: fixedLibraryId ?? (libParam ? Number(libParam) : undefined),
+    libraryId: fixedLibraryId ?? (Number(params.get('library')) || undefined),
   };
 }
 
