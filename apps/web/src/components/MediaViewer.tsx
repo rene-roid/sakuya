@@ -562,7 +562,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd, h
         )}
       </div>
       <div className="w-full flex-none overflow-y-auto border-t border-line bg-surface p-[18px] sm:w-[340px] sm:border-l sm:border-t-0 sm:p-[22px]">
-        <div className="mb-0.5 flex items-center gap-1.5">
+        <div className="mb-0.5 flex items-center gap-1.5 [@media(hover:none)]:-mr-2">
           {renaming ? (
             <input
               autoFocus
@@ -602,9 +602,9 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd, h
         </div>
         <div className="mb-[18px] text-xs text-zinc-500">{item.libraryName}</div>
         <div className="mb-[22px] flex flex-col gap-[9px]">
-          <div className="flex justify-between gap-3 text-[12.5px]">
+          <div className="flex items-center justify-between gap-3 text-[12.5px]">
             <span className="flex-none text-zinc-500">Path</span>
-            <span className="flex min-w-0 items-center gap-1.5">
+            <span className="flex min-w-0 items-center gap-1.5 [@media(hover:none)]:-my-1.5 [@media(hover:none)]:-mr-2">
               <span className="truncate text-right font-mono text-[11.5px] text-zinc-300" title={shown.path}>
                 {shown.path}
               </span>
@@ -640,7 +640,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd, h
         <div className="mb-2 flex items-center gap-3">
           <div className="mr-auto text-xs font-bold tracking-[0.4px] text-zinc-500">TAGS</div>
           <button
-            className="flex items-center gap-1 cursor-pointer text-[11.5px] font-semibold [@media(hover:none)]:py-2 text-zinc-400 hover:text-zinc-100"
+            className="flex items-center gap-1 cursor-pointer text-[11.5px] font-semibold [@media(hover:none)]:-my-2 [@media(hover:none)]:py-2 text-zinc-400 hover:text-zinc-100"
             title="Items that look like this one or share its tags"
             onClick={() => {
               handleClose();
@@ -651,7 +651,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd, h
             More like this
           </button>
           <button
-            className="flex items-center gap-1 cursor-pointer text-[11.5px] font-semibold [@media(hover:none)]:py-2 text-accent hover:opacity-80"
+            className="flex items-center gap-1 cursor-pointer text-[11.5px] font-semibold [@media(hover:none)]:-my-2 [@media(hover:none)]:py-2 text-accent hover:opacity-80"
             onClick={() => api.retag(item.id).then(() => toast('Re-tagging with AI…'), toastError)}
           >
             <RotateCw size={13} />
