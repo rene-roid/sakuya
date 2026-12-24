@@ -205,6 +205,12 @@ test('another website cannot write, the app and other clients can', async () => 
   for (const site of ['same-origin', 'none', undefined]) expect((await post(site)).status).toBe(201);
   expect((await fetch(`${BASE}/api/health`, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status).toBe(200);
 
+  // Another app on this machine, on a port of its own: it can send a form, not JSON.
+  const neighbour = (headers: Record<string, string>) =>
+    fetch(`${BASE}/api/system/cleanup`, { method: 'POST', headers: { 'Sec-Fetch-Site': 'same-site', ...headers } });
+  expect((await neighbour({ 'Content-Type': 'text/plain' })).status).toBe(403);
+  expect((await neighbour({ 'X-Sakuya': '1' })).status).toBe(200);
+
   // Over plain http on a network address browsers send an Origin and no Sec-Fetch-Site.
   const plain = (headers: Record<string, string>) =>
     fetch(`${BASE}/api/system/clear-thumbnails`, { method: 'POST', headers }).then((r) => r.status);
