@@ -30,6 +30,8 @@ export const folders = sqliteTable('folders', {
   path: text('path').notNull(),
   status: text('status', { enum: ['pending', 'scanning', 'indexed', 'error'] }).notNull().default('pending'),
   createdAt: integer('created_at').notNull(),
+  // The filesystem it was on at its last scan (stat's st_dev).
+  device: integer('device'),
 });
 
 export const media = sqliteTable('media', {
@@ -202,6 +204,8 @@ export const trash = sqliteTable('trash', {
   trashedPath: text('trashed_path').notNull(),
   trashedAt: integer('trashed_at').notNull(),
   mediaJson: text('media_json').notNull(),
+  // Where a restore is putting the file; set only while it runs, or after it was cut short.
+  restoringTo: text('restoring_to'),
 });
 
 // One row per person the detector found in a media item. Rows cascade with their media, and a

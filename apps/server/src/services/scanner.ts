@@ -1,6 +1,6 @@
 import path from 'node:path';
+import { accessSync } from 'node:fs';
 import fs from 'node:fs/promises';
-import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import sharp, { type Metadata } from 'sharp';
 import { eq, and } from 'drizzle-orm';
@@ -20,6 +20,7 @@ import { phashColumns } from '../lib/phashBands';
 import { run, FFPROBE_PATH } from '../lib/run';
 import { sidecarFor, syncSidecar } from './sidecar';
 import { refreshUsageCounts } from './tagger';
+import { deviceOf, unmountedFolder } from './unmounted';
 
 interface ProbeResult {
   width: number | null;
@@ -145,13 +146,26 @@ function ownerExists(filePath: string, libraryId: number, source: 'folder' | 'up
     .some((folder) => isUnder(filePath, folder.path));
 }
 
+/** Only a path that doesn't exist is gone. EACCES, EIO or a stale network mount says nothing either way. */
+const isGone = (err: unknown) => ['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '');
+
+function isMissing(filePath: string): boolean {
+  try {
+    accessSync(filePath);
+    return false;
+  } catch (err) {
+    return isGone(err);
+  }
+}
+
 /**
  * The row a new file already has when it was renamed or moved on disk: same library, same content, and
  * nothing left at the old path. Indexing it as new would lose its likes, tags, boards and history to the
- * prune at the end of the scan.
+ * prune at the end of the scan. A file on a drive that isn't mounted hasn't moved: what turned up is a
+ * copy of it.
  */
 function movedFrom(libraryId: number, contentHash: string, size: number, type: 'image' | 'video') {
-  return db
+  const twins = db
     .select()
     .from(schema.media)
     .where(
@@ -164,7 +178,10 @@ function movedFrom(libraryId: number, contentHash: string, size: number, type: '
       ),
     )
     .all()
-    .find((row) => !existsSync(row.path));
+    .filter((row) => isMissing(row.path));
+  if (!twins.length) return undefined;
+  const roots = db.select().from(schema.folders).where(eq(schema.folders.libraryId, libraryId)).all();
+  return twins.find((row) => !roots.some((root) => unmountedFolder(row, root.path)));
 }
 
 /**
@@ -280,76 +297,59 @@ export async function indexFile(
  * restore them from, so those rows are withheld and the folder is flagged instead. A folder that
  * really was emptied can be detached from its library, which removes its rows.
  *
- * The same goes for a drive mounted somewhere inside the root: see inUnmountedFolder.
+ * The same goes for a drive mounted somewhere inside the root (see unmountedFolder), and for a root that
+ * is on another filesystem than when it was last scanned, or than when this scan began: a download saved
+ * into an unmounted drive's folder leaves it with files, just not the ones that were there. A library
+ * that really was moved to another drive has most of its files, and those are what tells the two apart.
  *
  * Rows under `nestedRoots`, deeper folders of the same library, belong to those folders, so an
  * unmounted inner folder gets its own guard instead of being pruned through the outer one.
  */
 async function pruneMissing(
   libraryId: number,
-  rootPath: string,
+  root: { id: number; path: string },
   nestedRoots: string[],
   rootHasFiles: boolean,
   walked: Set<string>,
+  deviceBefore: number | null,
 ): Promise<{ removed: number; withheld: number; unmounted: string[] }> {
   const rows = db
     .select({ id: schema.media.id, path: schema.media.path, indexedAt: schema.media.indexedAt })
     .from(schema.media)
     .where(and(eq(schema.media.libraryId, libraryId), eq(schema.media.source, 'folder')))
     .all()
-    .filter((row) => isUnder(row.path, rootPath) && !nestedRoots.some((nested) => isUnder(row.path, nested)));
+    .filter((row) => isUnder(row.path, root.path) && !nestedRoots.some((nested) => isUnder(row.path, nested)));
+  const device = deviceOf(root.path);
+  const leftMidScan = deviceBefore !== null && device !== deviceBefore;
   const gone: number[] = [];
   const unmounted = new Set<string>();
-  const folders = new Map<string, number | null>();
+  const seen = new Map<string, number | null>();
   let withheld = 0;
   for (const row of rows) {
-    if (walked.has(row.path)) continue;
+    // Found by the walk, so it is there, unless the drive has gone since.
+    if (!leftMidScan && walked.has(row.path)) continue;
     try {
       await fs.access(row.path);
     } catch (err) {
-      // Only a path that doesn't exist is gone. EACCES, EIO or a stale network mount says nothing
-      // about whether the file was deleted.
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR') continue;
-      const mountPoint = await inUnmountedFolder(row, rootPath, folders);
+      if (!isGone(err)) continue;
+      const mountPoint = unmountedFolder(row, root.path, seen);
       if (mountPoint) {
         unmounted.add(mountPoint);
         withheld++;
       } else gone.push(row.id);
     }
   }
-  if (!rootHasFiles && gone.length > 0 && gone.length + withheld === rows.length) {
-    return { removed: 0, withheld: rows.length, unmounted: [rootPath] };
+  const missing = gone.length + withheld;
+  const lastDevice = (
+    sqlite.query('SELECT device FROM folders WHERE id = ?').get(root.id) as { device: number | null } | null
+  )?.device;
+  const otherDrive = lastDevice != null && device !== lastDevice && missing > rows.length - missing;
+  if (gone.length > 0 && (leftMidScan || otherDrive || (!rootHasFiles && missing === rows.length))) {
+    return { removed: 0, withheld: missing, unmounted: [root.path] };
   }
   await removeMediaRows(gone);
+  if (device !== null && !otherDrive) sqlite.query('UPDATE folders SET device = ? WHERE id = ?').run(device, root.id);
   return { removed: gone.length, withheld, unmounted: [...unmounted] };
-}
-
-/**
- * The empty folder a missing file seems to have been mounted over, or null when it was simply deleted.
- * An unmounted drive leaves its mount point behind, empty and last changed before the file was ever
- * indexed there. Deleting files from a real folder changes that folder's time instead.
- *
- * `folders` remembers each folder looked at: its modification time when empty, null when not.
- */
-async function inUnmountedFolder(
-  row: { path: string; indexedAt: number | null },
-  rootPath: string,
-  folders: Map<string, number | null>,
-): Promise<string | null> {
-  for (let dir = path.dirname(row.path); dir !== rootPath && isUnder(dir, rootPath); dir = path.dirname(dir)) {
-    let emptySince = folders.get(dir);
-    if (emptySince === undefined) {
-      try {
-        emptySince = (await fs.readdir(dir)).length ? null : (await fs.stat(dir)).mtimeMs;
-      } catch {
-        continue; // gone as well: the nearest folder still there decides
-      }
-      folders.set(dir, emptySince);
-    }
-    return emptySince !== null && row.indexedAt !== null && emptySince < row.indexedAt ? dir : null;
-  }
-  return null;
 }
 
 /**
@@ -423,6 +423,7 @@ export function enqueueScanJob(libraryId: number) {
       // so it may never reach them. The Set drops the files both walks found.
       const found: string[] = [];
       const jsonFiles = new Set<string>();
+      const devices = new Map(libFolders.map((folder) => [folder.id, deviceOf(folder.path)]));
       for (const folder of libFolders) await walk(folder.path, found, jsonFiles);
       const files = [...new Set(found)];
       job.update({ total: files.length, log: `Found ${files.length} files, indexing…` });
@@ -470,7 +471,7 @@ export function enqueueScanJob(libraryId: number) {
       for (const folder of libFolders) {
         const nested = nestedIn(folder);
         const rootHasFiles = files.some((file) => isUnder(file, folder.path) && !nested.some((n) => isUnder(file, n)));
-        const result = await pruneMissing(libraryId, folder.path, nested, rootHasFiles, walked);
+        const result = await pruneMissing(libraryId, folder, nested, rootHasFiles, walked, devices.get(folder.id)!);
         pruned += result.removed;
         withheld += result.withheld;
         unreachable.push(...result.unmounted);
@@ -488,7 +489,7 @@ export function enqueueScanJob(libraryId: number) {
       if (unreachable.length) {
         // Thrown so the job lands as an error and the UI toasts it, rather than a quiet "done".
         throw new Error(
-          `${summary}. Kept ${withheld} items: every file under ${unreachable.join(', ')} is missing, ` +
+          `${summary}. Kept ${withheld} items: their files under ${unreachable.join(', ')} are missing, ` +
             `which looks like an unmounted drive or wrong path rather than deleted files. ` +
             `If they really are gone, remove the folder from the library.`,
         );

@@ -1,5 +1,6 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { eq } from 'drizzle-orm';
@@ -352,4 +353,71 @@ test('a picture replaced on disk is read again, not taken from a cache', async (
   expect(rowsIn(id)).toMatchObject([{ id: row.id, width: 30, height: 30 }]);
   // What the old picture was scanned for no longer counts.
   expect(sqlite.query('SELECT 1 FROM character_scans WHERE media_id = ?').get(row.id)).toBeNull();
+});
+
+test('a file saved into the folder of an unmounted drive does not cost the library what was on it', async () => {
+  const { id, dir, image } = emptyLibrary('download-into-the-gap');
+  for (let i = 0; i < 4; i++) await image(`old${i}.png`, `#0000${i}0`);
+  await scan(id);
+  const device = sqlite.query('SELECT device FROM folders WHERE library_id = ?');
+  expect(device.get(id)).toEqual({ device: fs.statSync(dir).dev });
+
+  // The mount point is a folder of the system disk, so the drive it stands in for was another device.
+  const drive = `${dir}-drive`;
+  fs.renameSync(dir, drive);
+  fs.mkdirSync(dir);
+  await image('download.png', '#ffffff');
+  sqlite.query('UPDATE folders SET device = 1 WHERE library_id = ?').run(id);
+  for (let scans = 0; scans < 2; scans++) {
+    const job = await scan(id);
+    expect([job.status, rowsIn(id).length]).toEqual(['error', 5]);
+    expect(job.log).toContain('Kept 4 items');
+  }
+
+  // A library moved to another drive has its files with it, so there the missing one was deleted.
+  fs.rmSync(dir, { recursive: true });
+  fs.renameSync(drive, dir);
+  fs.rmSync(path.join(dir, 'old3.png'));
+  expect((await scan(id)).log).toContain('2 removed');
+  expect(rowsIn(id).map((r) => r.filename)).toEqual(['old0.png', 'old1.png', 'old2.png']);
+  expect(device.get(id)).toEqual({ device: fs.statSync(dir).dev });
+});
+
+test('a drive that goes while the scan is listing it keeps its media', async () => {
+  const { id, dir, image } = emptyLibrary('gone-mid-scan');
+  for (const sub of ['a', 'b', 'c']) {
+    fs.mkdirSync(path.join(dir, sub));
+    await image(`${sub}/${sub}.png`, `#0${sub}0`);
+  }
+  await scan(id);
+  const readdir = fsp.readdir;
+  let listed = 0;
+  const spy = spyOn(fsp, 'readdir').mockImplementation((async (...args: Parameters<typeof readdir>) => {
+    const entries = await readdir(...args);
+    if (String(args[0]).startsWith(dir) && ++listed === 2) fs.renameSync(dir, `${dir}-away`);
+    return entries;
+  }) as typeof readdir);
+  const job = await scan(id).finally(() => spy.mockRestore());
+  expect(job.status).toBe('error');
+  expect(rowsIn(id)).toHaveLength(3);
+});
+
+test('a copy of a file on an unmounted drive is a new file and leaves the row alone', async () => {
+  const { id, dir, image } = emptyLibrary('copy-of-unmounted');
+  const copies = `${dir}-copies`;
+  fs.mkdirSync(copies);
+  db.insert(schema.folders).values({ libraryId: id, path: copies, createdAt: Date.now() }).run();
+  await image('a.png', '#123456');
+  await scan(id);
+  const [row] = rowsIn(id);
+
+  // The mount point is older than anything indexed from the drive.
+  fs.renameSync(path.join(dir, 'a.png'), path.join(copies, 'copy.png'));
+  const long = new Date(Date.now() - 3_600_000);
+  fs.utimesSync(dir, long, long);
+  await scan(id);
+  expect(rowsIn(id).map((r) => [r.filename, r.id === row.id])).toEqual([
+    ['a.png', true],
+    ['copy.png', false],
+  ]);
 });

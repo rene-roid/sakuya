@@ -11,9 +11,12 @@ import { enqueueScanJob } from '../services/scanner';
 import { removeMediaRows } from '../services/mediaRemoval';
 import { isUnder } from '../lib/paths';
 import { IMAGE_EXTS, UPLOADS_DIR } from '../lib/config';
-import { LIBRARY_TYPES, type LibraryWithStats } from '@sakuya/shared';
+import { LIBRARY_TYPES, type Folder, type LibraryWithStats } from '@sakuya/shared';
 
 export const librariesRouter = Router();
+
+/** A folder as the API shows it, without what only the scanner needs. */
+const publicFolder = ({ device: _device, ...folder }: typeof schema.folders.$inferSelect): Folder => folder;
 
 // auto_scan_interval is a legacy column, migrated into job_schedules at boot (db/index.ts).
 export function libraryWithStats({
@@ -32,7 +35,7 @@ export function libraryWithStats({
     itemCount: count.c,
     // Cover precedence: custom uploaded image wins; otherwise a media thumbnail.
     thumbMediaId: row.customImagePath ? null : thumb,
-    folders: libFolders,
+    folders: libFolders.map(publicFolder),
   };
 }
 
@@ -195,7 +198,7 @@ librariesRouter.post(
     if (shared) return res.status(409).json({ error: shared });
     const { folder, created } = attachFolder(libraryId, folderPath);
     if (!created) return res.status(409).json({ error: 'Folder already attached' });
-    res.status(201).json(folder);
+    res.status(201).json(publicFolder(folder));
   }),
 );
 
