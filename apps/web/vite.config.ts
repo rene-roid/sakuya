@@ -58,7 +58,11 @@ export default defineConfig({
     // What run.sh serves the app with, so it answers to the whole network, and it knows nothing of the
     // login. Left alone, Vite hands out any file of the repository: sakuya.config.json with the
     // password in it, and apps/server/data with the database.
-    fs: { allow: ['src', 'node_modules', '../../packages/shared/src', '../../node_modules'].map(fromHere) },
+    fs: {
+      allow: ['index.html', 'src', 'node_modules', '../../packages/shared/src', '../../node_modules'].map(fromHere),
+    },
+    // Vite's own default lets a page on any other port of this machine read answers, /api included.
+    cors: false,
     proxy: {
       '/api': {
         target: `http://${apiHost.includes(':') ? `[${apiHost}]` : apiHost}:${config.server.port}`,
