@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Check } from 'lucide-react';
+import { Check, TriangleAlert } from 'lucide-react';
 
 interface ToastAction {
   label: string;
   onClick: () => void;
 }
 
-let show: (msg: string, action?: ToastAction) => void = () => {};
+let show: (msg: string, action?: ToastAction, error?: boolean) => void = () => {};
 
 /**
  * Shows a toast from anywhere, React or not. Goes nowhere until <Toaster /> has mounted. With an
@@ -16,20 +16,24 @@ export function toast(msg: string, action?: ToastAction) {
   show(msg, action);
 }
 
-export const toastError = (err: Error) => toast(err.message);
+/** Says what went wrong. Also stays up longer: nobody was expecting it. */
+export const toastError = (err: Error | string) =>
+  show((typeof err === 'string' ? err : err.message) || 'Something went wrong', undefined, true);
 
 export function Toaster() {
   const [message, setMessage] = useState<string | null>(null);
   const [action, setAction] = useState<ToastAction | null>(null);
+  const [error, setError] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    show = (msg, next) => {
+    show = (msg, next, failed = false) => {
       setMessage(msg);
       setAction(next ?? null);
+      setError(failed);
       clearTimeout(timer.current);
-      timer.current = setTimeout(() => setMessage(null), next ? 6000 : 2200);
+      timer.current = setTimeout(() => setMessage(null), next || failed ? 6000 : 2200);
     };
   }, []);
 
@@ -51,10 +55,15 @@ export function Toaster() {
   return (
     <div
       ref={ref}
-      className="toast-in fixed inset-auto bottom-[calc(var(--dock-h)+24px)] right-6 z-[100] m-0 flex items-center gap-2.5 overflow-visible rounded-panel border border-line-hover bg-zinc-900 px-4 py-3 shadow-[0_8px_24px_rgba(0,0,0,0.5)]"
+      role={error ? 'alert' : 'status'}
+      className="toast-in fixed inset-auto bottom-[calc(var(--dock-h)+24px)] right-6 z-[100] m-0 flex max-w-[min(440px,calc(100vw-48px))] items-center gap-2.5 overflow-visible rounded-panel border border-line-hover bg-zinc-900 px-4 py-3 shadow-[0_8px_24px_rgba(0,0,0,0.5)]"
     >
-      <Check size={16} className="text-green-500" />
-      <span className="text-[13px] text-zinc-200">{message}</span>
+      {error ? (
+        <TriangleAlert size={16} className="flex-none text-amber-500" />
+      ) : (
+        <Check size={16} className="flex-none text-green-500" />
+      )}
+      <span className="min-w-0 text-[13px] text-zinc-200 [overflow-wrap:anywhere]">{message}</span>
       {action && (
         <button
           onClick={() => {

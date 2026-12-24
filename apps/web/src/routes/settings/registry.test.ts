@@ -6,6 +6,7 @@ mock.module('../../lib/releases', () => ({ releases: [] }));
 const { ALL_SETTINGS_KEYS, KEYS_SET_ELSEWHERE, SECTIONS, SETTINGS, entryKeys, resolveSection, settingHref } =
   await import('./registry');
 const { highlightSegments, queryTerms, searchSettings } = await import('./search');
+const { LINKED_SETTINGS, settingLink } = await import('../../lib/settingLinks');
 const ids = (query: string) => searchSettings(query).map((s) => s.id);
 
 test('every Settings key appears in exactly one registry entry, or is named as set elsewhere', () => {
@@ -79,6 +80,9 @@ test('settingHref links a setting by its section and id', () => {
   expect(settingHref('thumbnail-cache')).toBe('/settings?tab=processing#thumbnail-cache');
   expect(settingHref('remember-volume')).toBe('/settings?tab=playback#remember-volume');
   expect(() => settingHref('no-such-setting')).toThrow('Unknown setting: no-such-setting');
+  for (const id of Object.keys(LINKED_SETTINGS) as (keyof typeof LINKED_SETTINGS)[]) {
+    expect(settingLink(id)).toBe(settingHref(id));
+  }
 });
 
 test('search finds settings by label, description and keywords', () => {

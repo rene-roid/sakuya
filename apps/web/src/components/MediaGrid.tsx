@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { MouseEvent, ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import type { Media } from '@sakuya/shared';
+import type { Press } from '../lib/pressable';
 import { MediaCard } from './MediaCard';
+import { LoadError } from './LoadError';
 import type { SelectionApi } from '../hooks/useSelection';
 
 const GAP = 14;
@@ -14,6 +15,9 @@ interface MediaGridProps {
   isFetchingNextPage: boolean;
   fetchNextPage: () => void;
   isLoading: boolean;
+  /** Why the feed, or its next page, could not be loaded. */
+  error?: Error | null;
+  onRetry?: () => void;
   onOpen: (index: number) => void;
   /** When passed, the grid supports multi-select: click toggles, shift extends, ctrl/cmd enters. */
   selection?: SelectionApi;
@@ -29,25 +33,30 @@ export function MediaGrid({
   isFetchingNextPage,
   fetchNextPage,
   isLoading,
+  error,
+  onRetry,
   onOpen,
   selection,
   discoverMenu,
   empty,
 }: MediaGridProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  // State rather than a ref: the container goes away with the last item and comes back as another element.
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
   const [scrollMargin, setScrollMargin] = useState(0);
 
   useLayoutEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const observer = new ResizeObserver(() => {
-      setWidth(el.clientWidth);
-      setScrollMargin(el.getBoundingClientRect().top + window.scrollY);
-    });
-    observer.observe(el);
+    if (!container) return;
+    const measure = () => {
+      setWidth(container.clientWidth);
+      setScrollMargin(container.getBoundingClientRect().top + window.scrollY);
+    };
+    // Now as well, so the first thing painted already has the right columns.
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
     return () => observer.disconnect();
-  }, []);
+  }, [container]);
 
   // MediaCard is memoized, so this handler has to keep one identity for the life of the grid.
   // It can't close over `selection` directly: that object carries `ids`, so it changes on every
@@ -56,7 +65,7 @@ export function MediaGrid({
   const latest = useRef({ selection, onOpen });
   latest.current = { selection, onOpen };
 
-  const handleActivate = useCallback((index: number, e: MouseEvent) => {
+  const handleActivate = useCallback((index: number, e: Press) => {
     const { selection, onOpen } = latest.current;
     if (selection?.active) return selection.click(index, e.shiftKey);
     // Ctrl/Cmd-click is the shortcut into select mode from a normal grid.
@@ -92,6 +101,7 @@ export function MediaGrid({
     }
   }, [virtualRows, rowCount, hasNextPage, isFetchingNextPage, fetchNextPage]);
 
+  if (error && items.length === 0) return <LoadError error={error} onRetry={onRetry} />;
   if (!isLoading && items.length === 0) {
     if (empty) return <>{empty}</>;
     return (
@@ -104,7 +114,7 @@ export function MediaGrid({
   }
 
   return (
-    <div ref={containerRef}>
+    <div ref={setContainer}>
       <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
         {virtualRows.map((row) => {
           const start = row.index * cols;
@@ -132,8 +142,11 @@ export function MediaGrid({
         })}
       </div>
       {(isFetchingNextPage || isLoading) && (
-        <div className="py-6 text-center text-[12.5px] text-zinc-500">Loading…</div>
+        <div role="status" className="py-6 text-center text-[12.5px] text-zinc-500">
+          Loading…
+        </div>
       )}
+      {error && !isFetchingNextPage && <LoadError error={error} onRetry={onRetry} />}
     </div>
   );
 }

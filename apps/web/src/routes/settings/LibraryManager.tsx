@@ -403,6 +403,7 @@ function ThumbnailPickerModal({
 
   return (
     <Modal
+      label="Library thumbnail"
       onClose={onClose}
       className="flex max-h-[80vh] w-full max-w-[560px] flex-col rounded-xl border border-line bg-surface p-5"
     >

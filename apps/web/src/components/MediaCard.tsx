@@ -1,13 +1,17 @@
-import { memo, type MouseEvent } from 'react';
+import { memo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check } from 'lucide-react';
 import type { Media } from '@sakuya/shared';
 import { mediaThumbUrl } from '../lib/api';
 import { formatDuration } from '../lib/format';
+import { pressable, type Press } from '../lib/pressable';
 import { HeartButton } from './HeartButton';
 import { TagName, useTagLabelText } from './TagName';
 import { DiscoverCardMenu } from './DiscoverCardMenu';
 import { VideoScrub } from './VideoScrub';
+
+/** Shown on hover, on keyboard focus, and always where there is no pointer to hover with. */
+const HOVER_ONLY = 'opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100';
 
 function VideoBadge() {
   return (
@@ -66,7 +70,7 @@ export const MediaCard = memo(function MediaCard({
 }: {
   item: Media;
   index: number;
-  onActivate: (index: number, e: MouseEvent) => void;
+  onActivate: (index: number, e: Press) => void;
   /** In select mode a click toggles the card instead of opening the viewer. */
   selectMode?: boolean;
   selected?: boolean;
@@ -74,7 +78,12 @@ export const MediaCard = memo(function MediaCard({
   discoverMenu?: boolean;
 }) {
   return (
-    <div className="cursor-pointer select-none" onClick={(e) => onActivate(index, e)}>
+    <div
+      {...pressable((e) => onActivate(index, e))}
+      aria-label={item.filename}
+      aria-pressed={selectMode ? !!selected : undefined}
+      className="cursor-pointer select-none rounded-media outline-none focus-visible:ring-2 focus-visible:ring-accent"
+    >
       <div
         className={`group relative aspect-square w-full overflow-hidden rounded-media border bg-zinc-900 glass:bg-white/[0.03] glass:transition-colors ${
           selected ? 'border-accent ring-2 ring-accent' : 'border-line glass:border-white/[0.07] glass:hover:border-white/25'
@@ -104,7 +113,7 @@ export const MediaCard = memo(function MediaCard({
         ) : (
           <div className="absolute right-1.5 top-1.5 flex items-center gap-1.5">
             {discoverMenu && <DiscoverCardMenu item={item} />}
-            <div className={`transition-opacity ${item.liked ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>
+            <div className={`transition-opacity ${item.liked ? 'opacity-100' : HOVER_ONLY}`}>
               <HeartButton mediaId={item.id} liked={item.liked} />
             </div>
           </div>
@@ -131,7 +140,11 @@ export function WideCard({
   showProgress?: boolean;
 }) {
   return (
-    <div className="group w-[200px] flex-none cursor-pointer" onClick={onClick}>
+    <div
+      {...pressable(onClick)}
+      aria-label={item.filename}
+      className="group w-[200px] flex-none cursor-pointer rounded-media outline-none focus-visible:ring-2 focus-visible:ring-accent"
+    >
       <div className="relative h-[112px] w-[200px] overflow-hidden rounded-media border border-line bg-zinc-900 glass:border-white/[0.07] glass:transition-colors glass:group-hover:border-white/25">
         <img src={mediaThumbUrl(item)} alt={item.filename} loading="lazy" className="h-full w-full object-cover" />
         {item.type === 'video' && <VideoScrub media={item} />}
@@ -144,7 +157,7 @@ export function WideCard({
         <DurationBadge seconds={item.durationSeconds} />
         <div
           className={`absolute right-1.5 top-1.5 transition-opacity ${
-            item.liked ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+            item.liked ? 'opacity-100' : HOVER_ONLY
           }`}
         >
           <HeartButton mediaId={item.id} liked={item.liked} size="sm" />

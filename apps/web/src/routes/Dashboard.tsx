@@ -1,10 +1,11 @@
 import { Fragment, useState, type CSSProperties, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Heart, X } from 'lucide-react';
 import type { Media } from '@sakuya/shared';
 import { api, mediaThumbUrl, thumbUrl, libraryCoverUrl } from '../lib/api';
 import { WideCard } from '../components/MediaCard';
+import { LoadError } from '../components/LoadError';
 import { MediaViewer } from '../components/LazyMediaViewer';
 import { toast } from '../components/Toast';
 import { useUiStyle } from '../hooks/useUiStyle';
@@ -37,11 +38,11 @@ const ROWS = [
 export function Dashboard() {
   const navigate = useNavigate();
   const glass = useUiStyle() === 'glass';
-  const { data } = useQuery({ queryKey: ['dashboard'], queryFn: api.dashboard });
+  const { data, error, refetch } = useQuery({ queryKey: ['dashboard'], queryFn: api.dashboard });
   const settings = useSettings();
   const [viewer, setViewer] = useState<{ items: Media[]; id: number } | null>(null);
 
-  const hideHeroMutation = usePatchSettings(() => toast('Banner hidden. Bring it back in Settings → Appearance'));
+  const hideHeroMutation = usePatchSettings(() => toast('Banner hidden. Bring it back in Settings → General'));
 
   const libraryCover = (lib: NonNullable<typeof data>['libraries'][number]) =>
     lib.customImagePath ? (
@@ -64,6 +65,9 @@ export function Dashboard() {
       <div className="flex h-full w-full items-center justify-center text-2xl text-zinc-700">◌</div>
     );
 
+  // Without this a server that didn't answer looks like an empty library.
+  if (error && !data) return <LoadError error={error} onRetry={refetch} />;
+
   return (
     <div className="fade-in mx-auto max-w-[1400px] px-4 pb-16 pt-7 sm:px-8 glass:pt-5">
       {glass && settings && settings.dashboard_hero !== '0' && (
@@ -85,7 +89,7 @@ export function Dashboard() {
           subtitle="Media you hearted"
           count={data?.likedCount ?? 0}
           liked
-          onClick={() => navigate('/explore?liked=1')}
+          to="/explore?liked=1"
           cover={
             <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-rose-500/20 to-zinc-900 text-rose-500/80">
               <Heart size={56} fill="currentColor" strokeWidth={1.5} />
@@ -98,19 +102,16 @@ export function Dashboard() {
             title={lib.name}
             subtitle={`${lib.type.charAt(0).toUpperCase()}${lib.type.slice(1)} Library`}
             count={lib.itemCount}
-            onClick={() => navigate(`/library/${lib.id}`)}
+            to={`/library/${lib.id}`}
             cover={libraryCover(lib)}
           />
         ))}
         {data && data.libraries.length === 0 && (
           <div className="flex h-[130px] w-full flex-col items-center justify-center rounded-xl border border-dashed border-line text-zinc-500">
             <div className="text-sm font-semibold">No libraries yet</div>
-            <div
-              className="mt-1 cursor-pointer text-[12.5px] font-semibold text-accent"
-              onClick={() => navigate('/settings')}
-            >
+            <Link to="/settings?tab=libraries" className="mt-1 text-[12.5px] font-semibold text-accent">
               Create one in Settings →
-            </div>
+            </Link>
           </div>
         )}
       </div>
@@ -119,7 +120,7 @@ export function Dashboard() {
         const items = data?.[row.key] ?? [];
         return (
           <Fragment key={row.key}>
-            <SectionHeader title={row.title} onSeeAll={() => navigate(row.seeAll)} />
+            <SectionHeader title={row.title} seeAll={row.seeAll} />
             <div className={`${r < ROWS.length - 1 ? 'mb-9 ' : ''}flex gap-3.5 overflow-x-auto pb-2`}>
               {items.map((item) => (
                 <WideCard
@@ -147,17 +148,18 @@ export function Dashboard() {
   );
 }
 
-function SectionHeader({ title, onSeeAll }: { title: string; onSeeAll?: () => void }) {
+function SectionHeader({ title, seeAll }: { title: string; seeAll?: string }) {
   return (
     <div className="mb-3.5 flex items-baseline justify-between glass:items-center">
       <h2 className="m-0 text-lg font-bold glass:text-[20px]">{title}</h2>
-      {onSeeAll && (
-        <div
-          className="cursor-pointer text-xs font-semibold text-accent glass:rounded-full glass:border glass:border-white/10 glass:px-3 glass:py-1 glass:text-[12px] glass:font-medium glass:text-zinc-300 glass:transition-colors glass:hover:bg-white/5 glass:hover:text-white"
-          onClick={onSeeAll}
+      {seeAll && (
+        <Link
+          to={seeAll}
+          aria-label={`See all: ${title}`}
+          className="text-xs font-semibold text-accent glass:rounded-full glass:border glass:border-white/10 glass:px-3 glass:py-1 glass:text-[12px] glass:font-medium glass:text-zinc-300 glass:transition-colors glass:hover:bg-white/5 glass:hover:text-white"
         >
           See all<span className="glass:hidden"> →</span>
-        </div>
+        </Link>
       )}
     </div>
   );
@@ -168,14 +170,14 @@ interface TileProps {
   subtitle: string;
   count: number;
   cover: ReactNode;
-  onClick: () => void;
+  to: string;
   /** The Likes tile, which gets its own badge in the original style. */
   liked?: boolean;
 }
 
-function Tile({ title, subtitle, count, cover, onClick, liked }: TileProps) {
+function Tile({ title, subtitle, count, cover, to, liked }: TileProps) {
   return (
-    <div className="group w-[220px] flex-none cursor-pointer" onClick={onClick}>
+    <Link to={to} className="group w-[220px] flex-none">
       <div className="relative h-[130px] w-[220px] overflow-hidden rounded-media border border-line bg-zinc-900 glass:border-white/[0.07] glass:transition-colors glass:group-hover:border-white/25">
         {cover}
         {liked && (
@@ -190,7 +192,7 @@ function Tile({ title, subtitle, count, cover, onClick, liked }: TileProps) {
       </div>
       <div className="mt-2 truncate text-[13px] font-semibold text-zinc-100">{title}</div>
       <div className="mt-px text-[11px] text-zinc-500">{subtitle}</div>
-    </div>
+    </Link>
   );
 }
 

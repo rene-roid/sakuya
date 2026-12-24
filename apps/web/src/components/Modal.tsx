@@ -1,4 +1,40 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+
+/**
+ * Opens a `<dialog>` as a modal for as long as the component using it is mounted: focus stays inside,
+ * the page behind can't be reached or scrolled (see index.css), and focus returns when it closes.
+ * The caller handles the `cancel` event itself.
+ */
+export function useModalDialog(onClose?: () => void): RefObject<HTMLDialogElement> {
+  const ref = useRef<HTMLDialogElement>(null);
+  const onCloseRef = useRef(onClose);
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  });
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    const root = document.documentElement;
+    let unmounting = false;
+    // Chromium closes a dialog on a second Escape in a row even though `cancel` was prevented.
+    // Treat that like any other dismissal, or reopen when the modal must not be dismissed.
+    const onNativeClose = () => {
+      // Already open again: the event is left over from StrictMode closing and reopening it.
+      if (unmounting || dialog.open) return;
+      if (onCloseRef.current) onCloseRef.current();
+      else dialog.showModal();
+    };
+    dialog.addEventListener('close', onNativeClose);
+    // The page keeps the width it had while its scrollbar is away, so nothing behind moves.
+    root.toggleAttribute('data-has-scrollbar', window.innerWidth > root.clientWidth);
+    dialog.showModal();
+    return () => {
+      unmounting = true;
+      dialog.removeEventListener('close', onNativeClose);
+      dialog.close();
+    };
+  }, []);
+  return ref;
+}
 
 /**
  * Centered modal on a native <dialog>: Escape and a click on the dimmed backdrop both call
@@ -8,44 +44,31 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react';
 export function Modal({
   onClose,
   className,
+  label,
   children,
 }: {
   onClose?: () => void;
   /** The panel's classes. */
   className: string;
+  /** What a screen reader calls the dialog. */
+  label: string;
   children: ReactNode;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const onCloseRef = useRef(onClose);
-  useLayoutEffect(() => {
-    onCloseRef.current = onClose;
-  });
-  useLayoutEffect(() => {
-    const dialog = ref.current!;
-    let unmounting = false;
-    // Chromium closes a dialog on a second Escape in a row even though `cancel` was prevented.
-    // Treat that like any other dismissal, or reopen when the modal must not be dismissed.
-    const onNativeClose = () => {
-      if (unmounting) return;
-      if (onCloseRef.current) onCloseRef.current();
-      else dialog.showModal();
-    };
-    dialog.addEventListener('close', onNativeClose);
-    dialog.showModal();
-    return () => {
-      unmounting = true;
-      dialog.removeEventListener('close', onNativeClose);
-      dialog.close();
-    };
-  }, []);
+  const ref = useModalDialog(onClose);
+  // Selecting text in the panel and letting go outside it ends in a click on the backdrop too.
+  const pressedBackdrop = useRef(false);
 
   return (
     <dialog
       ref={ref}
+      aria-label={label}
       // The dialog itself is the full-screen dimmed layer, so a click that lands on it rather than
       // on the panel is a backdrop click.
-      onClick={(e) => e.target === e.currentTarget && onClose?.()}
+      onPointerDown={(e) => (pressedBackdrop.current = e.target === e.currentTarget)}
+      onClick={(e) => e.target === e.currentTarget && pressedBackdrop.current && onClose?.()}
       onCancel={(e) => {
+        // A file picker inside the dialog reports its own cancel through here.
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         onClose?.();
       }}

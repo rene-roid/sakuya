@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import { useJobs } from '../hooks/useJobs';
 import { usePatchSettings } from '../hooks/useSettings';
 import { toast } from './Toast';
-import { settingHref } from '../routes/settings/registry';
+import { settingLink } from '../lib/settingLinks';
 
 const button =
   'flex-none cursor-pointer rounded-btn border border-line px-2.5 py-[3px] text-[12px] font-semibold text-zinc-200 hover:border-line-strong hover:text-zinc-50 disabled:cursor-not-allowed disabled:opacity-40';
@@ -68,7 +68,7 @@ export function DescribeNotice({ info }: { info: SemanticSearchInfo }) {
         <button
           type="button"
           className="flex-none cursor-pointer text-[12px] text-zinc-500 hover:text-zinc-200"
-          onClick={() => navigate(settingHref('semantic-search'))}
+          onClick={() => navigate(settingLink('semantic-search'))}
         >
           Settings
         </button>

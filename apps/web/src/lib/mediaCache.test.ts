@@ -1,7 +1,13 @@
 import { expect, test } from 'bun:test';
 import { QueryClient, type InfiniteData } from '@tanstack/react-query';
-import type { DashboardResponse, Media, MediaListResponse, SimilarResponse } from '@sakuya/shared';
-import { patchCachedMedia, refetchMediaLists, removeCachedMedia } from './mediaCache';
+import type {
+  DashboardResponse,
+  DiscoverShelvesResponse,
+  Media,
+  MediaListResponse,
+  SimilarResponse,
+} from '@sakuya/shared';
+import { mediaRemoved, patchCachedMedia, refetchMediaLists, removeCachedMedia } from './mediaCache';
 
 const media = (id: number, liked = false) => ({ id, liked }) as unknown as Media;
 const pages = (...ids: number[][]): InfiniteData<MediaListResponse> => ({
@@ -85,4 +91,28 @@ test('an edit leaves a list as old, and as due for a refetch, as it was', () => 
   patchCachedMedia(client, 2, { liked: true });
   removeCachedMedia(client, 1);
   expect(client.getQueryState(board)).toMatchObject({ dataUpdatedAt: 1000, isInvalidated: true });
+});
+
+test('a bulk delete leaves every kind of list at once, and refetches what counts files', () => {
+  const client = new QueryClient();
+  const list = pages([1, 2], [3, 4]);
+  for (const page of list.pages) page.total = 4;
+  client.setQueryData(['media', { libraryId: 1 }], list);
+  client.setQueryData(['discover', {}], pages([2, 5]));
+  client.setQueryData(['discover-shelves', {}], { shelves: [{ id: 'new', items: [media(3), media(5)] }] });
+  client.setQueryData(['boards'], []);
+
+  mediaRemoved(client, [2, 3]);
+
+  const { pages: left } = client.getQueryData<InfiniteData<MediaListResponse>>(['media', { libraryId: 1 }])!;
+  expect(left.map((page) => [page.items.map((m) => m.id), page.total])).toEqual([
+    [[1], 2],
+    [[4], 2],
+  ]);
+  const feed = client.getQueryData<InfiniteData<MediaListResponse>>(['discover', {}])!;
+  expect(feed.pages[0].items.map((m) => m.id)).toEqual([5]);
+  const { shelves } = client.getQueryData<DiscoverShelvesResponse>(['discover-shelves', {}])!;
+  expect(shelves[0].items.map((m) => m.id)).toEqual([5]);
+  expect(client.getQueryState(['boards'])!.isInvalidated).toBe(true);
+  expect(client.getQueryState(['media', { libraryId: 1 }])!.isInvalidated).toBe(false);
 });

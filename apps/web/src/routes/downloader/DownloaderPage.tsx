@@ -427,7 +427,7 @@ function RemoveItemModal({
   onCancel: () => void;
 }) {
   return (
-    <Modal onClose={onCancel} className="w-full max-w-[380px] rounded-xl border border-line bg-surface p-5">
+    <Modal label="Remove download" onClose={onCancel} className="w-full max-w-[380px] rounded-xl border border-line bg-surface p-5">
       <div className="mb-2 text-[15px] font-bold">Remove download</div>
       <div className="mb-4 text-[12.5px] leading-relaxed text-zinc-400">
         Remove this item from the queue. You can keep the files already downloaded, or delete them from disk.

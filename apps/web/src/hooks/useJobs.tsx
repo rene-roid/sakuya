@@ -1,7 +1,7 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DownloadItem, Job, JobType } from '@sakuya/shared';
-import { toast } from '../components/Toast';
+import { toast, toastError } from '../components/Toast';
 import { refetchMediaLists } from '../lib/mediaCache';
 import { useEventSource } from './useEventSource';
 
@@ -56,7 +56,8 @@ export function JobsProvider({ children }: { children: ReactNode }) {
     }
     if (data.type === 'download') {
       const item: DownloadItem = data.item;
-      toast(`${item.status === 'done' ? 'Downloaded' : 'Download failed'} — ${item.url}`);
+      if (item.status === 'done') toast(`Downloaded — ${item.url}`);
+      else toastError(`Download failed — ${item.url}`);
       return;
     }
     const job: Job = data.job;
@@ -74,7 +75,7 @@ export function JobsProvider({ children }: { children: ReactNode }) {
       refetchAfter([job]);
     }
     if (prevStatus !== 'error' && job.status === 'error') {
-      toast(`${job.label} — failed`);
+      toastError(`${job.label} — failed`);
     }
   });
 

@@ -9,18 +9,8 @@ import type {
 } from '@sakuya/shared';
 import type { MediaFilters } from './api';
 
-function patchList<T extends Media>(items: T[], id: number, patch: Partial<Media>): T[] {
-  return items.some((m) => m.id === id) ? items.map((m) => (m.id === id ? { ...m, ...patch } : m)) : items;
-}
-
-function patchPages(
-  data: InfiniteData<MediaListResponse>,
-  id: number,
-  patch: Partial<Media>,
-): InfiniteData<MediaListResponse> {
-  if (!data.pages) return data;
-  return { ...data, pages: data.pages.map((page) => ({ ...page, items: patchList(page.items, id, patch) })) };
-}
+/** What to do to the items of one cached list. A list it doesn't touch comes back as the same array. */
+type EditItems = <T extends Media>(items: T[]) => T[];
 
 /**
  * Change what is cached under a key without making it look freshly fetched: setQueriesData would mark
@@ -35,53 +25,94 @@ function editCached<T>(queryClient: QueryClient, key: string, edit: (data: T) =>
   }
 }
 
+function editPaged(queryClient: QueryClient, key: string, edit: EditItems): void {
+  editCached<InfiniteData<MediaListResponse>>(queryClient, key, (data) => {
+    if (!data.pages) return data;
+    const pages = data.pages.map((page) => {
+      const items = edit(page.items);
+      return items === page.items ? page : { ...page, items };
+    });
+    const gone = data.pages.reduce((sum, page, i) => sum + page.items.length - pages[i].items.length, 0);
+    if (!gone) return pages.every((page, i) => page === data.pages[i]) ? data : { ...data, pages };
+    return {
+      ...data,
+      pages: pages.map((page) => ({ ...page, total: page.total === null ? null : page.total - gone })),
+    };
+  });
+}
+
+/** Every cached list that isn't paged. */
+function editShortLists(queryClient: QueryClient, edit: EditItems): void {
+  editCached<DashboardResponse>(queryClient, 'dashboard', (data) => ({
+    ...data,
+    continueWatching: edit(data.continueWatching),
+    recentlyViewed: edit(data.recentlyViewed),
+    recentlyAdded: edit(data.recentlyAdded),
+  }));
+  editCached<DiscoverShelvesResponse>(queryClient, 'discover-shelves', (data) => ({
+    shelves: data.shelves.map((s) => ({ ...s, items: edit(s.items) })),
+  }));
+  editCached<DiscoverLikeResponse>(queryClient, 'discover-like', (data) => ({ ...data, items: edit(data.items) }));
+  editCached<SimilarResponse>(queryClient, 'similar', (data) => ({
+    duplicates: edit(data.duplicates),
+    similar: edit(data.similar),
+  }));
+}
+
 /**
- * Apply a change to one media item everywhere it's cached, in place.
+ * Apply a change to one or more media items everywhere they're cached, in place.
  *
  * The alternative, invalidating ['media'], refetches every page of every media list the user has
  * scrolled through — dozens of requests for one heart click — and never reached the Discover
  * feed at all, whose cards kept showing the old state.
  */
-export function patchCachedMedia(queryClient: QueryClient, id: number, patch: Partial<Media>): void {
-  for (const key of ['media', 'discover', 'character-media']) {
-    editCached<InfiniteData<MediaListResponse>>(queryClient, key, (data) => patchPages(data, id, patch));
-  }
-  editCached<DashboardResponse>(queryClient, 'dashboard', (data) => ({
-    ...data,
-    continueWatching: patchList(data.continueWatching, id, patch),
-    recentlyViewed: patchList(data.recentlyViewed, id, patch),
-    recentlyAdded: patchList(data.recentlyAdded, id, patch),
-  }));
-  editCached<DiscoverShelvesResponse>(queryClient, 'discover-shelves', (data) => ({
-    shelves: data.shelves.map((s) => ({ ...s, items: patchList(s.items, id, patch) })),
-  }));
-  editCached<DiscoverLikeResponse>(queryClient, 'discover-like', (data) => ({
-    ...data,
-    items: patchList(data.items, id, patch),
-  }));
-  editCached<SimilarResponse>(queryClient, 'similar', (data) => ({
-    duplicates: patchList(data.duplicates, id, patch),
-    similar: patchList(data.similar, id, patch),
-  }));
+export function patchCachedMedia(queryClient: QueryClient, id: number | number[], patch: Partial<Media>): void {
+  const ids = new Set([id].flat());
+  const edit: EditItems = (items) =>
+    items.some((m) => ids.has(m.id)) ? items.map((m) => (ids.has(m.id) ? { ...m, ...patch } : m)) : items;
+  for (const key of ['media', 'discover', 'character-media']) editPaged(queryClient, key, edit);
+  editShortLists(queryClient, edit);
 }
 
-/** Take one deleted item out of every cached media list, instead of refetching each loaded page. */
-export function removeCachedMedia(queryClient: QueryClient, id: number): void {
-  for (const key of ['media', 'discover']) {
-    editCached<InfiniteData<MediaListResponse>>(queryClient, key, (data) => {
-      if (!data.pages?.some((page) => page.items.some((m) => m.id === id))) return data;
-      return {
-        ...data,
-        pages: data.pages.map((page) => ({
-          ...page,
-          items: page.items.filter((m) => m.id !== id),
-          total: page.total === null ? null : page.total - 1,
-        })),
-      };
-    });
-  }
+/** Take deleted items out of every cached media list, instead of refetching each loaded page. */
+export function removeCachedMedia(queryClient: QueryClient, id: number | number[]): void {
+  const ids = new Set([id].flat());
+  const edit: EditItems = (items) => (items.some((m) => ids.has(m.id)) ? items.filter((m) => !ids.has(m.id)) : items);
+  for (const key of ['media', 'discover']) editPaged(queryClient, key, edit);
+  editShortLists(queryClient, edit);
   // Paged by offset, so a row missing here but not on the server would make the next page skip one.
   queryClient.invalidateQueries({ queryKey: ['character-media'] });
+}
+
+/** Everything that counts files, or lists them some other way than the media lists do. */
+const DERIVED_FROM_MEDIA = [
+  'dashboard',
+  'trash',
+  'libraries',
+  'boards',
+  'tags',
+  'tags-summary',
+  'duplicates',
+  'characters',
+  'system',
+];
+
+function refetchDerived(queryClient: QueryClient): void {
+  for (const key of DERIVED_FROM_MEDIA) queryClient.invalidateQueries({ queryKey: [key] });
+}
+
+/** Files went to the Trash: drop them from what is on screen and refetch the counts they were part of. */
+export function mediaRemoved(queryClient: QueryClient, id: number | number[]): void {
+  removeCachedMedia(queryClient, id);
+  refetchDerived(queryClient);
+}
+
+/** Files came back from the Trash. Where they belong in each list only the server knows. */
+export function mediaRestored(queryClient: QueryClient): void {
+  for (const key of ['media', 'discover', 'discover-shelves', 'character-media']) {
+    queryClient.invalidateQueries({ queryKey: [key] });
+  }
+  refetchDerived(queryClient);
 }
 
 /** Refetch only the media lists whose filters match: a change that adds, removes or reorders their rows. */

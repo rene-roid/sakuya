@@ -86,15 +86,18 @@ export function FilterToolbar({
       id: 'type',
       inline: (
         <Segmented options={TYPE_OPTIONS} value={filters.typeParam} onChange={actions.setType} className="flex-none">
-          <div
+          <button
+            type="button"
             title="Show only liked media"
+            aria-label="Show only liked media"
+            aria-pressed={filters.liked}
             className={`flex cursor-pointer items-center rounded-md px-[13px] py-1.5 text-[13px] font-semibold glass:rounded-full ${
               filters.liked ? 'bg-rose-500 text-white' : 'text-zinc-400 hover:text-rose-400'
             }`}
             onClick={actions.toggleLiked}
           >
             <Heart size={13} fill={filters.liked ? 'currentColor' : 'none'} />
-          </div>
+          </button>
         </Segmented>
       ),
       menu: (
@@ -154,10 +157,10 @@ export function FilterToolbar({
     {
       id: 'randomize',
       inline: (
-        <div className={buttonStyle(filters.sort === 'random')} onClick={actions.randomize}>
+        <button type="button" className={buttonStyle(filters.sort === 'random')} onClick={actions.randomize}>
           <Shuffle size={16} />
           <span>Randomize</span>
-        </div>
+        </button>
       ),
       menu: (
         <MenuItem key="randomize" icon={<Shuffle size={13} />} label="Randomize" onClick={fromMenu(actions.randomize)} />
@@ -195,10 +198,10 @@ export function FilterToolbar({
     items.push({
       id: 'clear',
       inline: (
-        <div title="Clear every active filter" className={buttonStyle()} onClick={actions.clearFilters}>
+        <button type="button" title="Clear every active filter" className={buttonStyle()} onClick={actions.clearFilters}>
           <X size={16} />
           <span>Clear all</span>
-        </div>
+        </button>
       ),
       menu: <MenuItem key="clear" icon={<X size={13} />} label="Clear all filters" onClick={fromMenu(actions.clearFilters)} />,
     });
@@ -207,10 +210,10 @@ export function FilterToolbar({
     items.push({
       id: 'select',
       inline: (
-        <div title="Select multiple files for bulk actions" className={buttonStyle()} onClick={selection.enter}>
+        <button type="button" title="Select multiple files for bulk actions" className={buttonStyle()} onClick={selection.enter}>
           <ListChecks size={16} />
           <span>Select</span>
-        </div>
+        </button>
       ),
       menu: <MenuItem key="select" icon={<ListChecks size={13} />} label="Select" onClick={fromMenu(selection.enter)} />,
     });
@@ -219,10 +222,10 @@ export function FilterToolbar({
     items.push({
       id: 'save',
       inline: (
-        <div title="Save these filters as a search" className={buttonStyle()} onClick={promptSaveSearch}>
+        <button type="button" title="Save these filters as a search" className={buttonStyle()} onClick={promptSaveSearch}>
           <BookmarkPlus size={16} />
           <span>Save</span>
-        </div>
+        </button>
       ),
       menu: (
         <MenuItem key="save" icon={<BookmarkPlus size={13} />} label="Save search" onClick={fromMenu(promptSaveSearch)} />
@@ -279,9 +282,11 @@ export function FilterToolbar({
         </div>
         {hiddenIds.size > 0 && (
           <div className="relative flex-none">
-            <div
+            <button
+              type="button"
               title="More filters"
               aria-label="More filters"
+              aria-expanded={menuOpen}
               className="relative flex cursor-pointer items-center rounded-lg border border-line px-2 py-[7px] text-zinc-400 hover:text-zinc-200 glass:rounded-full"
               onClick={() => setMenuOpen((open) => !open)}
             >
@@ -289,7 +294,7 @@ export function FilterToolbar({
               {hiddenActive && (
                 <span className="absolute right-[3px] top-[3px] h-[6px] w-[6px] rounded-full bg-accent" />
               )}
-            </div>
+            </button>
             {menuOpen && (
               <MenuPanel width={210} onClose={() => setMenuOpen(false)}>
                 {collapsible.filter((item) => hiddenIds.has(item.id)).map((item) => item.menu)}
@@ -309,24 +314,27 @@ export function FilterToolbar({
             >
               {'describe' in chip && <TextSearch size={12} className="-ml-0.5 text-zinc-400" />}
               {chip.tag ? <TagName tag={chip.label} /> : 'describe' in chip ? `“${chip.label}”` : chip.label}
-              <span
+              <button
+                type="button"
                 title={`Remove ${chip.label}`}
+                aria-label={`Remove ${chip.label}`}
                 className={`flex h-4 w-4 cursor-pointer items-center justify-center rounded-full ${
                   chip.tag ? 'bg-accent/25' : 'bg-zinc-700'
                 }`}
                 onClick={chip.remove}
               >
                 <X size={11} />
-              </span>
+              </button>
             </span>
           ))}
           {chips.length > CHIP_LIMIT && (
-            <span
+            <button
+              type="button"
               className="cursor-pointer rounded-full border border-line-strong px-2.5 py-[3px] text-xs font-semibold text-zinc-400 hover:text-zinc-200"
               onClick={() => setShowAllChips((open) => !open)}
             >
               {showAllChips ? 'Show less' : `+${chips.length - CHIP_LIMIT} more`}
-            </span>
+            </button>
           )}
         </div>
       )}

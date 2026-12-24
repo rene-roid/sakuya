@@ -40,8 +40,8 @@ export function MediaBrowser({
     <>
       <div className={`${sidebar ? 'max-w-[1400px] ' : centered}px-4 sm:px-8 pt-6`}>
         <div className="mb-1 flex items-baseline gap-3">
-          <h1 className="m-0 text-[22px] font-extrabold glass:text-[24px] glass:font-semibold">{title}</h1>
-          <span className="text-[13px] text-zinc-500">
+          <h1 className="m-0 min-w-0 text-[22px] font-extrabold glass:text-[24px] glass:font-semibold">{title}</h1>
+          <span className="whitespace-nowrap text-[13px] text-zinc-500">
             {media.total} item{media.total === 1 ? '' : 's'}
             {semantic?.status === 'ready' && <span className="hidden sm:inline">, best match first</span>}
           </span>
@@ -57,10 +57,7 @@ export function MediaBrowser({
         {semantic && <DescribeNotice info={semantic} />}
         <MediaGrid
           items={media.items}
-          hasNextPage={!!media.hasNextPage}
-          isFetchingNextPage={media.isFetchingNextPage}
-          fetchNextPage={media.fetchNextPage}
-          isLoading={media.isLoading}
+          {...media.grid}
           onOpen={(index) => setViewerId(media.items[index].id)}
           selection={selection}
           // The notice above already says why a description found nothing.
@@ -81,7 +78,7 @@ export function MediaBrowser({
           itemId={viewerId}
           onItemChange={setViewerId}
           onClose={() => setViewerId(null)}
-          onNearEnd={() => media.hasNextPage && !media.isFetchingNextPage && media.fetchNextPage()}
+          onNearEnd={media.grid.fetchNextPage}
         />
       )}
     </div>

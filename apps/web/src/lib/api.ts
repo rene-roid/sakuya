@@ -92,6 +92,36 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/** The most items the server takes in one bulk request. */
+const BATCH = 5000;
+
+/** Send a bulk request of any size in parts the server accepts, one after another. */
+export async function inBatches<T, R>(items: T[], send: (part: T[]) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  for (let i = 0; i < items.length || i === 0; i += BATCH) results.push(await send(items.slice(i, i + BATCH)));
+  return results;
+}
+
+async function bulk<T>(items: T[], send: (part: T[]) => Promise<BulkResult>): Promise<BulkResult> {
+  const parts = await inBatches(items, send);
+  return {
+    ok: true,
+    updated: parts.reduce((sum, part) => sum + part.updated, 0),
+    failed: parts.flatMap((part) => part.failed),
+  };
+}
+
+/** One count per tag over the whole selection, in the server's own order: most used first. */
+export function mergeTagCounts(parts: TagCount[][]): TagCount[] {
+  if (parts.length === 1) return parts[0];
+  const byName = new Map<string, TagCount>();
+  for (const tag of parts.flat()) {
+    const seen = byName.get(tag.name);
+    byName.set(tag.name, seen ? { ...seen, count: seen.count + tag.count } : tag);
+  }
+  return [...byName.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
 export interface MediaFilters {
   libraryId?: number;
   boardId?: number;
@@ -230,20 +260,32 @@ export const api = {
       body: JSON.stringify({ ids }),
     }),
   mediaIds: (filters: MediaFilters) => request<MediaIdsResponse>(`/api/media/ids?${filterParams(filters)}`),
-  mediaByIds: (ids: number[]) =>
-    request<Media[]>('/api/media/by-ids', { method: 'POST', body: JSON.stringify({ ids }) }),
-  tagsSummary: (ids: number[]) =>
-    request<TagCount[]>('/api/media/tags-summary', { method: 'POST', body: JSON.stringify({ ids }) }),
-  tagsBatch: (body: { ids: number[]; add?: string[]; remove?: string[]; category?: TagCategory }) =>
-    request<BulkResult>('/api/media/tags-batch', { method: 'POST', body: JSON.stringify(body) }),
-  likeBatch: (ids: number[], liked: boolean) =>
-    request<BulkResult>('/api/media/like-batch', { method: 'POST', body: JSON.stringify({ ids, liked }) }),
-  renameBatch: (items: BulkRenameItem[]) =>
-    request<BulkResult>('/api/media/rename-batch', { method: 'POST', body: JSON.stringify({ items }) }),
-  retagBatch: (ids: number[]) =>
-    request<{ job: Job }>('/api/media/retag-batch', { method: 'POST', body: JSON.stringify({ ids }) }),
-  thumbnailsBatch: (ids: number[]) =>
-    request<{ job: Job }>('/api/media/thumbnails-batch', { method: 'POST', body: JSON.stringify({ ids }) }),
+  mediaByIds: async (all: number[]) => {
+    const parts = await inBatches(all, (ids) =>
+      request<Media[]>('/api/media/by-ids', { method: 'POST', body: JSON.stringify({ ids }) }),
+    );
+    return parts.flat();
+  },
+  tagsSummary: async (all: number[]) =>
+    mergeTagCounts(
+      await inBatches(all, (ids) =>
+        request<TagCount[]>('/api/media/tags-summary', { method: 'POST', body: JSON.stringify({ ids }) }),
+      ),
+    ),
+  tagsBatch: ({ ids: all, ...change }: { ids: number[]; add?: string[]; remove?: string[]; category?: TagCategory }) =>
+    bulk(all, (ids) => request('/api/media/tags-batch', { method: 'POST', body: JSON.stringify({ ids, ...change }) })),
+  likeBatch: (all: number[], liked: boolean) =>
+    bulk(all, (ids) => request('/api/media/like-batch', { method: 'POST', body: JSON.stringify({ ids, liked }) })),
+  renameBatch: (all: BulkRenameItem[]) =>
+    bulk(all, (items) => request('/api/media/rename-batch', { method: 'POST', body: JSON.stringify({ items }) })),
+  retagBatch: (all: number[]) =>
+    inBatches(all, (ids) =>
+      request<{ job: Job }>('/api/media/retag-batch', { method: 'POST', body: JSON.stringify({ ids }) }),
+    ),
+  thumbnailsBatch: (all: number[]) =>
+    inBatches(all, (ids) =>
+      request<{ job: Job }>('/api/media/thumbnails-batch', { method: 'POST', body: JSON.stringify({ ids }) }),
+    ),
   removeFromBoardBatch: (id: number, mediaIds: number[]) =>
     request<BoardWithStats>(`/api/boards/${id}/media/remove-batch`, {
       method: 'POST',
@@ -310,7 +352,7 @@ export const api = {
   updateJobSchedule: (body: UpdateJobScheduleBody) =>
     request<{ ok: true }>('/api/job-schedules', { method: 'PATCH', body: JSON.stringify(body) }),
   runJobsNow: (scope: 'global' | { libraryId: number }, jobType?: ScheduleJobType) =>
-    request<{ ok: true }>('/api/jobs/run-now', {
+    request<{ ok: true; started: number }>('/api/jobs/run-now', {
       method: 'POST',
       body: JSON.stringify(jobType ? { scope, jobType } : { scope }),
     }),

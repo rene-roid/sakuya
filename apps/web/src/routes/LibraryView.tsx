@@ -7,7 +7,7 @@ import { useFilters } from '../hooks/useFilters';
 import { MediaBrowser } from '../components/MediaBrowser';
 import { MenuItem, MenuPanel } from '../components/Menu';
 import { UploadButton, UploadDropZone } from '../components/UploadButton';
-import { settingHref } from './settings/registry';
+import { settingLink } from '../lib/settingLinks';
 
 export function LibraryView() {
   const { id } = useParams();
@@ -65,7 +65,7 @@ function LibraryMenu({ libraryId }: { libraryId: number }) {
           <MenuItem
             icon={<Settings size={13} />}
             label="Library settings"
-            onClick={go(settingHref('library-manager'))}
+            onClick={go(settingLink('library-manager'))}
           />
         </MenuPanel>
       )}

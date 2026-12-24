@@ -28,12 +28,15 @@ export function HeartButton({
 
   return (
     <button
+      type="button"
       title={liked ? 'Unlike' : 'Like'}
+      aria-label={liked ? 'Unlike' : 'Like'}
+      aria-pressed={liked}
       onClick={(e) => {
         e.stopPropagation();
         mutation.mutate(!liked);
       }}
-      className={`flex items-center justify-center rounded-full transition-colors ${
+      className={`flex items-center justify-center rounded-full transition-colors [@media(hover:none)]:p-1.5 ${
         liked ? 'bg-black/40 text-rose-500' : 'bg-black/40 text-white/85 hover:text-rose-400'
       } hover:cursor-pointer`}
     >

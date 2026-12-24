@@ -50,6 +50,7 @@ export function MergeDialog({
 
   return (
     <Modal
+      label="Merge characters"
       onClose={merge.isPending ? undefined : onClose}
       className="flex max-h-[min(640px,90dvh)] w-full max-w-[440px] flex-col rounded-panel border border-line bg-surface p-4 shadow-2xl glass:bg-surface/95 glass:backdrop-blur-xl"
     >

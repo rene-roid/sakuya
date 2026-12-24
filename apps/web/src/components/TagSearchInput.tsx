@@ -146,7 +146,9 @@ export function TagSearchInput({
               className="flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/15 py-0.5 pl-2.5 pr-1.5 text-xs font-semibold text-violet-300"
             >
               <TagName tag={tag} />
-              <span
+              <button
+                type="button"
+                aria-label={`Remove ${tag}`}
                 className="flex h-4 w-4 cursor-pointer items-center justify-center rounded-full bg-accent/25"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -154,7 +156,7 @@ export function TagSearchInput({
                 }}
               >
                 ×
-              </span>
+              </button>
             </span>
           ))}
         <input
@@ -168,7 +170,7 @@ export function TagSearchInput({
           onFocus={() => setFocused(true)}
           onBlur={() => setTimeout(() => setFocused(false), 120)}
           placeholder={describing ? 'Describe a picture…' : showChips && tags.length > 0 ? '' : placeholder}
-          aria-label={describing ? 'Search by description' : undefined}
+          aria-label={describing ? 'Search by description' : placeholder}
           className="min-w-[80px] flex-1 bg-transparent text-[13px] text-zinc-100 outline-none placeholder:text-zinc-500"
         />
         {describe && (

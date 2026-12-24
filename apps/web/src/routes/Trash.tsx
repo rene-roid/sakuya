@@ -5,16 +5,18 @@ import { Film, ImageOff, RotateCcw, Trash2 } from 'lucide-react';
 import type { TrashItem } from '@sakuya/shared';
 import { api, trashThumbUrl } from '../lib/api';
 import { formatBytes, timeAgo } from '../lib/format';
-import { settingHref } from './settings/registry';
+import { settingLink } from '../lib/settingLinks';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { LoadError } from '../components/LoadError';
 import { toast, toastError } from '../components/Toast';
+import { mediaRestored } from '../lib/mediaCache';
 
 const DAY = 86_400_000;
 
 /** Deleted media, restorable until the 30-day purge takes it. */
 export function Trash() {
   const queryClient = useQueryClient();
-  const { data } = useQuery({ queryKey: ['trash'], queryFn: api.trash });
+  const { data, error, refetch } = useQuery({ queryKey: ['trash'], queryFn: api.trash });
   const [confirm, setConfirm] = useState<'empty' | TrashItem | null>(null);
 
   const refresh = () => {
@@ -26,10 +28,7 @@ export function Trash() {
     mutationFn: (item: TrashItem) => api.restoreFromTrash(item.id),
     onSuccess: (res, item) => {
       toast(res.renamed ? `Restored as ${res.path.split(/[\\/]/).pop()}` : `Restored ${item.filename}`);
-      refresh();
-      for (const key of ['media', 'dashboard', 'tags', 'tags-summary', 'boards', 'libraries']) {
-        queryClient.invalidateQueries({ queryKey: [key] });
-      }
+      mediaRestored(queryClient);
     },
     onError: toastError,
   });
@@ -63,18 +62,19 @@ export function Trash() {
       </div>
       <div className="mb-5 text-[13px] text-zinc-500">
         {!data
-          ? 'Loading…'
+          ? !error && 'Loading…'
           : items.length
             ? `${data.count} item${data.count === 1 ? '' : 's'} · ${formatBytes(data.totalBytes)} · each is deleted for good ${data.retentionDays} days after it was trashed.`
             : `The trash is empty. Deleted media waits here for ${data.retentionDays} days.`}{' '}
         <Link
-          to={settingHref('trash')}
+          to={settingLink('trash')}
           className="text-zinc-400 underline-offset-2 hover:text-zinc-200 hover:underline"
         >
           Storage settings
         </Link>
       </div>
 
+      {error && !data && <LoadError error={error} onRetry={refetch} />}
       {items.length > 0 && (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2.5">
           {items.map((item) => (

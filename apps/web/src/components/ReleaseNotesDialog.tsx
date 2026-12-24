@@ -24,6 +24,7 @@ export function ReleaseNotesDialog() {
 
   return (
     <Modal
+      label="What's new in Sakuya"
       onClose={close}
       className="flex max-h-[85vh] w-full max-w-[760px] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_24px_64px_rgba(0,0,0,0.6)]"
     >

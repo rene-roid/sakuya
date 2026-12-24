@@ -16,8 +16,10 @@ export function useAuth() {
         queryClient.setQueryData<AuthStatus>(['auth-status'], { enabled: true, unlocked: true });
         return null;
       } catch (err) {
-        if (err instanceof ApiError && err.status === 429) return 'Too many attempts, please try again later';
-        return 'Invalid password';
+        const status = err instanceof ApiError ? err.status : 0;
+        if (status === 401) return 'Invalid password';
+        if (status === 429) return 'Too many attempts, please try again later';
+        return status ? `The server could not check it: ${(err as Error).message}` : "Can't reach the server";
       }
     },
   };

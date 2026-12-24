@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowRight, ChevronLeft, ChevronRight, Merge, MoreHorizontal, Pencil, X } from 'lucide-react';
 import type { TagCount } from '@sakuya/shared';
 import { api } from '../lib/api';
+import { pressable } from '../lib/pressable';
 import { TagName, TagRenameInput } from './TagName';
 import { MenuItem, MenuPanel } from './Menu';
 import { TagRelationDialog, type TagRelationKind } from './TagRelationDialog';
@@ -82,6 +83,8 @@ export function TagSidebar({
   if (collapsed) {
     return (
       <button
+        title="Show libraries and tags"
+        aria-label="Show libraries and tags"
         className="sticky top-(--nav-h) hidden h-[calc(100dvh-var(--nav-h)-var(--dock-h))] w-7 flex-none cursor-pointer items-start justify-center sm:flex border-r border-line pt-[18px] text-zinc-500 hover:text-zinc-300"
         onClick={onToggle}
       >
@@ -96,19 +99,28 @@ export function TagSidebar({
       <div className="fixed inset-y-0 left-0 z-50 h-full w-[230px] overflow-y-auto border-r border-line bg-zinc-950 px-3.5 py-[18px] max-sm:w-[min(290px,85vw)] max-sm:pb-[calc(18px+env(safe-area-inset-bottom))] max-sm:glass:rounded-r-3xl max-sm:glass:bg-[#0f0f13]/90 max-sm:glass:backdrop-blur-2xl sm:sticky sm:top-(--nav-h) sm:z-auto sm:h-[calc(100dvh-var(--nav-h)-var(--dock-h))] sm:flex-none sm:bg-transparent">
       <div className="mb-2.5 flex items-center justify-between">
         <div className="text-[11px] font-bold tracking-[0.6px] text-zinc-500">LIBRARIES</div>
-        <button className="cursor-pointer text-zinc-500 hover:text-zinc-300" onClick={onToggle}>
+        <button
+          title="Hide sidebar"
+          aria-label="Hide sidebar"
+          className="cursor-pointer text-zinc-500 hover:text-zinc-300"
+          onClick={onToggle}
+        >
           <ChevronLeft size={16} />
         </button>
       </div>
       <div className="mb-5 flex flex-col gap-0.5">
-        <div className={rowStyle(!filters.libraryId && !filters.liked)} onClick={() => actions.setLibrary(undefined)}>
+        <div {...pressable(() => actions.setLibrary(undefined))} className={rowStyle(!filters.libraryId && !filters.liked)}>
           <span>All libraries</span>
           <span className="text-[11px] text-zinc-500">
             {(libraries ?? []).reduce((sum, l) => sum + l.itemCount, 0)}
           </span>
         </div>
         {(libraries ?? []).map((lib) => (
-          <div key={lib.id} className={rowStyle(filters.libraryId === lib.id)} onClick={() => actions.setLibrary(lib.id)}>
+          <div
+            key={lib.id}
+            {...pressable(() => actions.setLibrary(lib.id))}
+            className={rowStyle(filters.libraryId === lib.id)}
+          >
             <span className="truncate">{lib.name}</span>
             <span className="text-[11px] text-zinc-500">{lib.itemCount}</span>
           </div>
@@ -121,12 +133,14 @@ export function TagSidebar({
             {(savedSearches ?? []).map((search) => (
               <div
                 key={search.id}
+                {...pressable(() => navigate(`/explore?${search.query}`))}
                 className={rowStyle(search.query === currentQuery)}
-                onClick={() => navigate(`/explore?${search.query}`)}
               >
                 <span className="truncate">{search.name}</span>
-                <span
+                <button
+                  type="button"
                   title="Delete saved search"
+                  aria-label={`Delete saved search ${search.name}`}
                   className="ml-1 flex-none cursor-pointer text-zinc-600 hover:text-rose-400"
                   onClick={(e) => {
                     e.stopPropagation();
@@ -134,7 +148,7 @@ export function TagSidebar({
                   }}
                 >
                   <X size={12} />
-                </span>
+                </button>
               </div>
             ))}
           </div>
@@ -160,15 +174,16 @@ export function TagSidebar({
                     <div
                       key={tag.name}
                       title={tag.name}
+                      {...pressable(() => (active ? actions.removeTag(tag.name) : actions.addTag(tag.name)))}
+                      aria-pressed={active}
                       className={`group ${rowStyle(active)}`}
-                      onClick={() => (active ? actions.removeTag(tag.name) : actions.addTag(tag.name))}
                     >
                       <TagName tag={tag} />
                       <span className="relative ml-1.5 flex flex-none items-center gap-1.5">
                         <button
                           title="Tag options"
                           aria-label={`Options for ${tag.name}`}
-                          className={`${menuFor === tag.name ? 'block' : 'hidden'} cursor-pointer text-zinc-500 hover:text-zinc-200 group-hover:block group-focus-within:block focus:block`}
+                          className={`${menuFor === tag.name ? 'block' : 'hidden'} cursor-pointer text-zinc-500 hover:text-zinc-200 group-hover:block group-focus-within:block focus:block [@media(hover:none)]:block`}
                           onClick={(e) => {
                             e.stopPropagation();
                             setMenuFor(menuFor === tag.name ? null : tag.name);

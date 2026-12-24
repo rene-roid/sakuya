@@ -74,6 +74,7 @@ export function TagRelationDialog({
 
   return (
     <Modal
+      label={kind === 'merge' ? `Merge ${label} into` : `${label} implies`}
       onClose={save.isPending ? undefined : onClose}
       className="w-full max-w-[420px] rounded-xl border border-line bg-surface p-5"
     >

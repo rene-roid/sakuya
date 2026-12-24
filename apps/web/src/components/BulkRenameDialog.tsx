@@ -3,7 +3,7 @@ import { ArrowRight } from 'lucide-react';
 import type { Media } from '@sakuya/shared';
 import type { BulkRenameItem } from '@sakuya/shared';
 import { buildRenamePlan, planStats, DEFAULT_RENAME_OPTIONS, type RenameOptions } from '../lib/bulkRename';
-import { BulkConfirmDialog, type BulkChangeRow } from './BulkConfirmDialog';
+import { BulkConfirmDialog, MAX_ROWS, type BulkChangeRow } from './BulkConfirmDialog';
 import { Modal } from './Modal';
 import { Segmented } from './Segmented';
 
@@ -73,6 +73,7 @@ export function BulkRenameDialog({
 
   return (
     <Modal
+      label="Rename files"
       onClose={onCancel}
       className="flex max-h-[85vh] w-full max-w-[600px] flex-col rounded-xl border border-line bg-surface p-5"
     >
@@ -146,7 +147,7 @@ export function BulkRenameDialog({
         </div>
       </div>
       <div className="min-h-[120px] flex-1 overflow-y-auto rounded-lg border border-line bg-zinc-900/40">
-        {plan.map((row) => (
+        {plan.slice(0, MAX_ROWS).map((row) => (
           <div
             key={row.id}
             className={`flex items-center gap-2 border-b border-line/60 px-2.5 py-1.5 text-[11.5px] last:border-b-0 ${
@@ -165,6 +166,11 @@ export function BulkRenameDialog({
             {!row.changed && <span className="flex-none text-zinc-600">unchanged</span>}
           </div>
         ))}
+        {plan.length > MAX_ROWS && (
+          <div className="px-2.5 py-2 text-center text-[11.5px] text-zinc-500">
+            …and {plan.length - MAX_ROWS} more files
+          </div>
+        )}
       </div>
 
       <div className="mt-4 flex justify-end gap-2">

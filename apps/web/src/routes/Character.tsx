@@ -13,6 +13,7 @@ import { toast, toastError } from '../components/Toast';
 import { Crop, invalidateCharacters, NamePicker } from '../components/characters/NamePicker';
 import { useNameCharacter, useRejectDetection } from '../components/characters/actions';
 import { MergeDialog } from '../components/characters/MergeDialog';
+import { gridFeed } from '../hooks/useMedia';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -213,14 +214,12 @@ function CharacterMedia({ id }: { id: number }) {
     getNextPageParam: (last) => last.nextOffset ?? undefined,
   });
   const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
+  const grid = gridFeed(query);
   return (
     <>
       <MediaGrid
         items={items}
-        hasNextPage={!!query.hasNextPage}
-        isFetchingNextPage={query.isFetchingNextPage}
-        fetchNextPage={query.fetchNextPage}
-        isLoading={query.isLoading}
+        {...grid}
         onOpen={(index) => setViewerId(items[index].id)}
       />
       {viewerId !== null && (
@@ -229,7 +228,7 @@ function CharacterMedia({ id }: { id: number }) {
           itemId={viewerId}
           onItemChange={setViewerId}
           onClose={() => setViewerId(null)}
-          onNearEnd={() => query.hasNextPage && !query.isFetchingNextPage && query.fetchNextPage()}
+          onNearEnd={grid.fetchNextPage}
         />
       )}
     </>
