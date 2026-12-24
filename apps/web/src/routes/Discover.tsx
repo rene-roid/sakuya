@@ -9,10 +9,10 @@ import { useSelection } from '../hooks/useSelection';
 import { MediaGrid } from '../components/MediaGrid';
 import { SelectionBar } from '../components/SelectionBar';
 import { MediaViewer } from '../components/LazyMediaViewer';
-import { toast } from '../components/Toast';
+import { toast, toastError } from '../components/Toast';
 import { Segmented, TYPE_OPTIONS } from '../components/Segmented';
 import { useSettings } from '../hooks/useSettings';
-import { settingHref } from './settings/registry';
+import { settingLink } from '../lib/settingLinks';
 import { TastePanel } from '../components/TastePanel';
 import { Shelf } from '../components/Shelf';
 import { TagName } from '../components/TagName';
@@ -100,7 +100,7 @@ export function Discover() {
       if (res.items.length) setOther({ items: res.items, id: res.items[0].id });
       else toast('No media to pick from yet');
     } catch (err) {
-      toast(`Failed: ${(err as Error).message}`);
+      toastError(err as Error);
     } finally {
       setLuckyPending(false);
     }
@@ -120,7 +120,7 @@ export function Discover() {
           tracking that either way, so the feed is ready the moment you enable it.
         </div>
         <Link
-          to={settingHref('discover-enabled')}
+          to={settingLink('discover-enabled')}
           className="mt-4 cursor-pointer rounded-lg bg-accent px-3.5 py-2 text-[12.5px] font-semibold text-white hover:opacity-90"
         >
           Open Settings
@@ -213,10 +213,7 @@ export function Discover() {
         )}
         <MediaGrid
           items={feed.items}
-          hasNextPage={!!feed.hasNextPage}
-          isFetchingNextPage={feed.isFetchingNextPage}
-          fetchNextPage={feed.fetchNextPage}
-          isLoading={feed.isLoading}
+          {...feed.grid}
           onOpen={(index) => setViewerId(feed.items[index].id)}
           selection={selection}
           discoverMenu
@@ -242,7 +239,7 @@ export function Discover() {
           itemId={viewerId}
           onItemChange={setViewerId}
           onClose={() => setViewerId(null)}
-          onNearEnd={() => feed.hasNextPage && !feed.isFetchingNextPage && feed.fetchNextPage()}
+          onNearEnd={feed.grid.fetchNextPage}
         />
       )}
     </div>

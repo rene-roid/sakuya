@@ -53,7 +53,13 @@ describe('sanitizeFilename', () => {
 
   test('keeps the end of a long name, so the extension survives', () => {
     const long = sanitizeFilename(`${'x'.repeat(300)}.webm`);
-    expect(long).toHaveLength(120);
+    expect(long).toHaveLength(180);
     expect(long.endsWith('.webm')).toBe(true);
+    expect(Buffer.byteLength(sanitizeFilename(`${'東'.repeat(200)}.webm`))).toBeLessThanOrEqual(180);
+  });
+
+  test('keeps letters of any script', () => {
+    expect(sanitizeFilename('東京 夜.png')).toBe('東京 夜.png');
+    expect(sanitizeFilename('Крылья é.jpg')).toBe('Крылья é.jpg');
   });
 });

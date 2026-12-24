@@ -1,24 +1,42 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DownloadItem, Job, JobType } from '@sakuya/shared';
-import { toast } from '../components/Toast';
+import { toast, toastError } from '../components/Toast';
 import { refetchMediaLists } from '../lib/mediaCache';
 import { useEventSource } from './useEventSource';
 
 /** The cached queries a finished job makes stale. Refetching media reloads every page scrolled so far. */
 function staleKeys(type: JobType): string[] {
   switch (type) {
-    case 'backup':
     case 'transcode':
-    case 'hash':
-    case 'downloader-install':
       return [];
+    case 'backup':
+      return ['backups'];
+    case 'downloader-install':
+      return ['downloader-status'];
+    case 'hash':
+      return ['tagger', 'similar', 'duplicates'];
+    case 'cleanup':
+      return ['system', 'tags', 'trash'];
     case 'embeddings':
       return ['semantic-status'];
     case 'model-download':
-      return ['tagger', 'settings', 'semantic-status'];
+      return ['tagger', 'settings', 'semantic-status', 'character-status'];
     default:
-      return ['media', 'media-detail', 'dashboard', 'libraries', 'tags', ...(type === 'tag' ? ['tagger'] : [])];
+      return [
+        'media',
+        'media-detail',
+        'dashboard',
+        'libraries',
+        'tags',
+        'tags-summary',
+        'system',
+        // How many files each kind of indexing still has to do.
+        'tagger',
+        'semantic-status',
+        'character-status',
+        ...(type === 'characters' ? ['characters', 'character', 'character-media', 'character-faces', 'media-detections'] : []),
+      ];
   }
 }
 
@@ -56,7 +74,8 @@ export function JobsProvider({ children }: { children: ReactNode }) {
     }
     if (data.type === 'download') {
       const item: DownloadItem = data.item;
-      toast(`${item.status === 'done' ? 'Downloaded' : 'Download failed'} — ${item.url}`);
+      if (item.status === 'done') toast(`Downloaded — ${item.url}`);
+      else toastError(`Download failed — ${item.url}`);
       return;
     }
     const job: Job = data.job;
@@ -74,7 +93,7 @@ export function JobsProvider({ children }: { children: ReactNode }) {
       refetchAfter([job]);
     }
     if (prevStatus !== 'error' && job.status === 'error') {
-      toast(`${job.label} — failed`);
+      toastError(`${job.label} — failed`);
     }
   });
 

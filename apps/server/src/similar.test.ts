@@ -3,8 +3,8 @@ import { Database } from 'bun:sqlite';
 import path from 'node:path';
 import { useTestConfig } from './testConfig';
 
-const dataDir = useTestConfig('similar', { port: 38776 });
-const BASE = 'http://localhost:38776';
+const dataDir = useTestConfig('similar', { port: 18776 });
+const BASE = 'http://localhost:18776';
 
 // Seed the database *before* importing ./db, so these rows look like ones hashed by a build that
 // predates the band columns: a perceptual_hash with no bands. Importing ./db then runs the

@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import type { MediaDetail, MediaListResponse, TagCount, TagRelationResult } from '@sakuya/shared';
 import { useTestConfig, waitForJob } from './testConfig';
 
-useTestConfig('tagrelations', { port: 38962 }); // M02
-const BASE = 'http://localhost:38962';
+useTestConfig('tagrelations', { port: 18962 }); // M02
+const BASE = 'http://localhost:18962';
 
 const { db, sqlite, schema } = await import('./db');
 const { applyPredictedTags } = await import('./services/tagger');
@@ -275,4 +275,15 @@ describe('merging tags whose links collide', () => {
     expect((await call('POST', '/api/tag-relations/siblings', { from: 'inu', to: 'dog' })).status).toBe(200);
     expect(await tagsOf(item)).toEqual([]);
   });
+});
+
+test('merging a tag carries its Discover preference and its label over', async () => {
+  const id = addItem();
+  await addTags(id, ['muted_alias', 'plain_target']);
+  sqlite.query(`INSERT INTO tag_preferences (tag, mode, updated_at) VALUES ('muted_alias', 'mute', 0)`).run();
+  await call('PATCH', '/api/tags/muted_alias', { displayName: 'Nice label' });
+  await call('POST', '/api/tag-relations/siblings', { from: 'muted_alias', to: 'plain_target' });
+  expect(sqlite.query(`SELECT tag FROM tag_preferences`).all()).toEqual([{ tag: 'plain_target' }]);
+  expect(sqlite.query(`SELECT name, display_name AS d FROM tags WHERE name IN ('muted_alias', 'plain_target') ORDER BY name`).all())
+    .toEqual([{ name: 'muted_alias', d: null }, { name: 'plain_target', d: 'Nice label' }]);
 });

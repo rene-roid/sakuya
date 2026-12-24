@@ -4,8 +4,8 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { useTestConfig, waitForJob } from './testConfig';
 
-const dataDir = useTestConfig('video-tagging', { port: 38951 }); // V01
-const BASE = 'http://localhost:38951';
+const dataDir = useTestConfig('video-tagging', { port: 18951 }); // V01
+const BASE = 'http://localhost:18951';
 
 // A stand-in tagger: the mean of each colour channel over 300, so a solid-colour frame scores ~0.85
 // on its own colour (dividing by 255 lands a float32 mean just over 1, which reads as a logit). The

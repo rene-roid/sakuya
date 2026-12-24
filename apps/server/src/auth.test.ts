@@ -3,8 +3,8 @@ import crypto from 'node:crypto';
 import { useTestConfig } from './testConfig';
 
 const SECRET = 'correct horse battery staple';
-useTestConfig('auth', { port: 38778, auth: { enabled: true, secret: SECRET } });
-const BASE = 'http://localhost:38778';
+useTestConfig('auth', { port: 18778, auth: { enabled: true, secret: SECRET } });
+const BASE = 'http://localhost:18778';
 
 const { issueToken, verifyToken } = await import('./lib/auth');
 await import('./index');

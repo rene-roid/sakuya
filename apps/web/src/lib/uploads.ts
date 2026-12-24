@@ -51,6 +51,7 @@ function send(file: File, libraryId: number, onProgress: (sentBytes: number) => 
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/api/uploads/raw?${new URLSearchParams({ libraryId: String(libraryId), name: file.name })}`);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('X-Sakuya', '1');
     xhr.upload.onprogress = (e) => onProgress(e.loaded);
     xhr.onload = () => {
       let body: UploadResult = {};

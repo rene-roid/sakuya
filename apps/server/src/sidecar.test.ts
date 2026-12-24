@@ -5,8 +5,8 @@ import sharp from 'sharp';
 import type { Job, Library, MediaDetail, MediaListResponse, TagCount } from '@sakuya/shared';
 import { useTestConfig, waitForJob } from './testConfig';
 
-const dataDir = useTestConfig('sidecar', { port: 38961 }); // M01
-const BASE = 'http://localhost:38961';
+const dataDir = useTestConfig('sidecar', { port: 18961 }); // M01
+const BASE = 'http://localhost:18961';
 
 const { applyPredictedTags } = await import('./services/tagger');
 await import('./index');

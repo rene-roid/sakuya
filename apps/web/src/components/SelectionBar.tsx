@@ -13,9 +13,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { BulkResult, Media } from '@sakuya/shared';
+import type { BulkFailure, BulkResult, Media } from '@sakuya/shared';
 import { api, type MediaFilters } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { formatBytes } from '../lib/format';
+import { mediaRemoved, patchCachedMedia } from '../lib/mediaCache';
 import { TRASH_DAYS, movedToTrashMessage } from '../lib/trash';
 import { toast, toastError } from './Toast';
 import { Modal } from './Modal';
@@ -64,7 +66,7 @@ export function SelectionBar({
   const ids = useMemo(() => [...selection.ids], [selection.ids]);
   const idKey = ids.join(',');
 
-  const { data: rows } = useQuery({
+  const { data: rows, error: rowsError } = useQuery({
     queryKey: ['media-by-ids', idKey],
     queryFn: () => api.mediaByIds(ids),
     enabled: action !== null && ids.length > 0,
@@ -81,20 +83,6 @@ export function SelectionBar({
   function close() {
     setAction(null);
     setBoardTarget(null);
-  }
-
-  function finish(message: string) {
-    toast(message);
-    qc.invalidateQueries({ queryKey: ['media'] });
-    qc.invalidateQueries({ queryKey: ['media-by-ids'] });
-    qc.invalidateQueries({ queryKey: ['media-detail'] });
-    qc.invalidateQueries({ queryKey: ['tags'] });
-    qc.invalidateQueries({ queryKey: ['tags-summary'] });
-    qc.invalidateQueries({ queryKey: ['boards'] });
-    qc.invalidateQueries({ queryKey: ['dashboard'] });
-    qc.invalidateQueries({ queryKey: ['trash'] });
-    close();
-    selection.exit();
   }
 
   /** Bulk routes report per-item failures instead of failing the whole call. */
@@ -114,13 +102,40 @@ export function SelectionBar({
 
   // Every bulk change goes through this one mutation: the thunk does the work and resolves to the
   // toast that reports it.
-  const run = useMutation({ mutationFn: (change: () => Promise<string>) => change(), onSuccess: finish });
+  const run = useMutation({
+    mutationFn: (change: () => Promise<string>) => change(),
+    onSuccess: (message) => {
+      toast(message);
+      close();
+      selection.exit();
+    },
+    // After a failure too: a big change goes out in parts, and the ones before it were applied.
+    onSettled: () => {
+      for (const key of [
+        'media',
+        'media-by-ids',
+        'media-detail',
+        'tags',
+        'tags-summary',
+        'boards',
+        'dashboard',
+        'trash',
+      ]) {
+        qc.invalidateQueries({ queryKey: [key] });
+      }
+    },
+  });
+  /** The files a change reached, for the lists that are edited in place instead of refetched (Discover). */
+  const changed = (failed: BulkFailure[]) => {
+    const skipped = new Set(failed.map((f) => f.id));
+    return ids.filter((id) => !skipped.has(id));
+  };
   const busy = run.isPending;
 
   const copyPaths = async () => {
     try {
       const items = await api.mediaByIds(ids);
-      await navigator.clipboard.writeText(items.map((m) => m.path).join('\n'));
+      await copyText(items.map((m) => m.path).join('\n'));
       toast(`Copied ${items.length} path${items.length === 1 ? '' : 's'}`);
     } catch (err) {
       toastError(err as Error);
@@ -183,6 +198,8 @@ export function SelectionBar({
               disabled={!ids.length}
               onClick={() => setMenuOpen((open) => !open)}
               title="More bulk actions"
+              aria-label="More bulk actions"
+              aria-expanded={menuOpen}
               className={actionButton()}
             >
               <MoreHorizontal size={14} />
@@ -225,7 +242,7 @@ export function SelectionBar({
       </div>
 
       {/* Every dialog below waits for the real rows so the change list is never a guess. */}
-      {needsRows && !rows && <LoadingDialog onCancel={close} />}
+      {needsRows && !rows && <LoadingDialog error={rowsError} onCancel={close} />}
 
       {action === 'tags' && rows && (
         <BulkTagDialog
@@ -303,7 +320,10 @@ export function SelectionBar({
           busy={busy}
           onConfirm={() =>
             run.mutate(() =>
-              api.likeBatch(ids, action === 'like').then(report(action === 'like' ? 'Liked' : 'Unliked')),
+              api.likeBatch(ids, action === 'like').then((result) => {
+                patchCachedMedia(qc, changed(result.failed), { liked: action === 'like' });
+                return report(action === 'like' ? 'Liked' : 'Unliked')(result);
+              }),
             )
           }
           onCancel={close}
@@ -355,7 +375,10 @@ export function SelectionBar({
           busy={busy}
           onConfirm={() =>
             run.mutate(() =>
-              api.deleteMediaBatch(ids).then((res) => movedToTrashMessage(res.deleted, res.failed)),
+              api.deleteMediaBatch(ids).then((res) => {
+                mediaRemoved(qc, changed(res.failed));
+                return movedToTrashMessage(res.deleted, res.failed);
+              }),
             )
           }
           onCancel={close}
@@ -365,13 +388,14 @@ export function SelectionBar({
   );
 }
 
-function LoadingDialog({ onCancel }: { onCancel: () => void }) {
+function LoadingDialog({ error, onCancel }: { error: Error | null; onCancel: () => void }) {
   return (
     <Modal
+      label="Loading selection"
       onClose={onCancel}
-      className="rounded-xl border border-line bg-surface px-6 py-5 text-[12.5px] text-zinc-400"
+      className="max-w-[420px] rounded-xl border border-line bg-surface px-6 py-5 text-[12.5px] text-zinc-400"
     >
-      Loading selection…
+      {error ? `The selected files could not be loaded: ${error.message}` : 'Loading selection…'}
     </Modal>
   );
 }
@@ -398,6 +422,7 @@ function BoardPicker({
 
   return (
     <Modal
+      label="Add to board"
       onClose={onCancel}
       className="flex max-h-[70vh] w-full max-w-[420px] flex-col rounded-xl border border-line bg-surface p-5"
     >
@@ -407,14 +432,15 @@ function BoardPicker({
           <div className="px-3 py-3 text-[11.5px] text-zinc-600">No boards yet — create one below.</div>
         )}
         {boards.map((board) => (
-          <div
+          <button
+            type="button"
             key={board.id}
             onClick={() => onPick({ id: board.id, name: board.name })}
-            className="flex cursor-pointer items-center justify-between border-b border-line/60 px-3 py-2 last:border-b-0 hover:bg-white/5"
+            className="flex w-full cursor-pointer items-center justify-between border-b border-line/60 px-3 py-2 last:border-b-0 hover:bg-white/5"
           >
             <span className="truncate text-[12.5px] font-semibold text-zinc-200">{board.name}</span>
             <span className="flex-none text-[11px] text-zinc-500">{board.itemCount}</span>
-          </div>
+          </button>
         ))}
       </div>
       <div className="mt-3 flex gap-2">
@@ -425,6 +451,7 @@ function BoardPicker({
             if (e.key === 'Enter' && newName.trim()) createMutation.mutate(newName.trim());
           }}
           placeholder="New board name"
+          aria-label="New board name"
           className="flex-1 rounded-field border border-line bg-zinc-900 px-3 py-[7px] text-[13px] text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-line-hover"
         />
         <button

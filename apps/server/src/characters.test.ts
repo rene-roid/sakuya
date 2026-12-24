@@ -14,15 +14,16 @@ import type {
 import { useTestConfig, waitForJob } from './testConfig';
 
 // ML02: synthetic embeddings only, so CI never downloads the real models.
-const dataDir = useTestConfig('characters', { port: 38957 });
-const BASE = 'http://localhost:38957';
+const dataDir = useTestConfig('characters', { port: 18957 });
+const BASE = 'http://localhost:18957';
 
 const { db, sqlite, schema } = await import('./db');
 await import('./index');
 const { dot, packFloat16, unpackFloat16, normalize } = await import('./lib/vectors');
 const { clusterIncrementally } = await import('./lib/characterClusters');
+const { enqueueJob } = await import('./services/jobQueue');
 const { DEFAULT_CCIP_PARAMS } = await import('./services/characterModels');
-const { clusterDetections, clusterParams, saveDetections, enqueueCharacterJob, characterCropDirFor } =
+const { clusterDetections, clusterParams, saveDetections, runCharacterJob, characterCropDirFor } =
   await import('./services/characters');
 const { removeMediaRows } = await import('./services/mediaRemoval');
 const { upsertTag, refreshUsageCounts, applyPredictedTags } = await import('./services/tagger');
@@ -122,7 +123,7 @@ describe('clusterIncrementally', () => {
   const a = randomUnit(1);
   const b = randomUnit(2);
 
-  test('nearest neighbour picks the closer character', () => {
+  test('nearest neighbour picks the closer character', async () => {
     // Within 0.2 of both characters (differences 0.11 and 0.18), nearer to a.
     const between = near(normalize(a.map((x, i) => x + b[i])), a, 0.995);
     const nodes = [
@@ -132,7 +133,7 @@ describe('clusterIncrementally', () => {
       { id: 4, vec: near(b, randomUnit(4), 0.9), characterId: null },
       { id: 5, vec: between, characterId: null },
     ];
-    const out = clusterIncrementally(nodes, new Set([3, 4, 5]), { ...params, assignThreshold: 0.2 });
+    const out = await clusterIncrementally(nodes, new Set([3, 4, 5]), { ...params, assignThreshold: 0.2 });
     expect([...out.assigned.entries()].sort()).toEqual([
       [3, 10],
       [4, 20],
@@ -141,7 +142,7 @@ describe('clusterIncrementally', () => {
     expect(out.created).toEqual([]);
   });
 
-  test('linked new detections form a cluster; a lone one stays unassigned', () => {
+  test('linked new detections form a cluster; a lone one stays unassigned', async () => {
     const c = randomUnit(5);
     const nodes = [
       { id: 1, vec: a, characterId: 10 },
@@ -149,12 +150,12 @@ describe('clusterIncrementally', () => {
       { id: 3, vec: near(c, randomUnit(6), 0.9), characterId: null },
       { id: 4, vec: randomUnit(8), characterId: null },
     ];
-    const out = clusterIncrementally(nodes, new Set([3, 4]), params);
+    const out = await clusterIncrementally(nodes, new Set([3, 4]), params);
     expect(out.assigned.size).toBe(0);
     expect(out.created.map((g) => g.sort())).toEqual([[2, 3]]);
   });
 
-  test('a chain of close links does not drift into one cluster', () => {
+  test('a chain of close links does not drift into one cluster', async () => {
     // Six points along an arc, each 0.09 from the next (inside eps 0.1) but the ends 0.98 apart.
     const o = normalize(b.map((x, i) => x - dot(a, b) * a[i]));
     const step = Math.acos(1 - 2 * 0.09);
@@ -164,8 +165,8 @@ describe('clusterIncrementally', () => {
       characterId: null,
     }));
     const all = new Set(nodes.map((n) => n.id));
-    expect(clusterIncrementally(nodes, all, { ...params, mergeLimit: 1 }).created.map((g) => g.length)).toEqual([6]);
-    const checked = clusterIncrementally(nodes, all, params).created;
+    expect((await clusterIncrementally(nodes, all, { ...params, mergeLimit: 1 })).created.map((g) => g.length)).toEqual([6]);
+    const checked = (await clusterIncrementally(nodes, all, params)).created;
     expect(checked.map((g) => g.sort())).toEqual([
       [1, 2],
       [3, 4],
@@ -173,14 +174,14 @@ describe('clusterIncrementally', () => {
     ]);
   });
 
-  test('a detection close to two characters never merges them', () => {
+  test('a detection close to two characters never merges them', async () => {
     const mid = normalize(a.map((x, i) => x + b[i]));
     const nodes = [
       { id: 1, vec: near(mid, a, 0.97), characterId: 10 },
       { id: 2, vec: near(mid, b, 0.97), characterId: 20 },
       { id: 3, vec: mid, characterId: null },
     ];
-    const out = clusterIncrementally(nodes, new Set([3]), params);
+    const out = await clusterIncrementally(nodes, new Set([3]), params);
     expect(out.assigned.size).toBe(1);
     expect(out.created).toEqual([]);
   });
@@ -200,7 +201,7 @@ describe('characters API', () => {
     detect(ids.c2, []);
     const lone = detect(ids.lone, [randomUnit(300)]);
     const all = (sqlite.query('SELECT id FROM character_detections').all() as { id: number }[]).map((r) => r.id);
-    expect(clusterDetections(all, params)).toEqual({ assigned: 0, created: 2 });
+    expect(await clusterDetections(all, params)).toEqual({ assigned: 0, created: 2 });
     ids.groupPepper = group[0];
     ids.groupCarrot = group[1];
     ids.loneDetection = lone[0];
@@ -293,7 +294,7 @@ describe('characters API', () => {
     ids.p4 = await addMedia();
     const [det] = detect(ids.p4, [near(pepper, randomUnit(16), 0.93)]);
     ids.p4Detection = det;
-    expect(clusterDetections([det], params)).toEqual({ assigned: 1, created: 0 });
+    expect(await clusterDetections([det], params)).toEqual({ assigned: 1, created: 0 });
     expect(linksOf('pepper_(pepper&carrot)').map((l) => l.media_id)).toContain(ids.p4);
   });
 
@@ -304,7 +305,7 @@ describe('characters API', () => {
 
     ids.p5 = await addMedia();
     const [next] = detect(ids.p5, [near(pepper, randomUnit(17), 0.93)]);
-    clusterDetections([next, ids.p4Detection], params);
+    await clusterDetections([next, ids.p4Detection], params);
     const dets = await json<CharacterDetection[]>(fetch(`${BASE}/api/media/${ids.p4}/detections`));
     expect(dets.map((d) => [d.assignment, d.characterId])).toEqual([['rejected', ids.pepperChar]]);
     expect(linksOf('pepper_(pepper&carrot)').map((l) => l.media_id)).toEqual([ids.p1, ids.p2, ids.p3, ids.p5]);
@@ -383,7 +384,7 @@ describe('characters API', () => {
   });
 
   test('deleting media removes its detections and crops', async () => {
-    removeMediaRows([ids.p3]);
+    await removeMediaRows([ids.p3]);
     expect(sqlite.query('SELECT COUNT(*) AS c FROM character_detections WHERE media_id = ?').get(ids.p3)).toEqual({
       c: 0,
     });
@@ -400,7 +401,7 @@ describe('characters API', () => {
     const pending = await addMedia();
     expect((await json<CharacterModelStatus>(fetch(`${BASE}/api/characters/status`))).pendingCount).toBe(1);
     expect((await post('/api/characters/run')).status).toBe(409);
-    const job = await waitForJob(enqueueCharacterJob([pending], 'test').id);
+    const job = await waitForJob(enqueueJob('characters', 'test', (job) => runCharacterJob(job, [pending])).id);
     expect(job.status).toBe('error');
     expect(job.log).toContain('Download them in Settings > AI Tagging');
   });
@@ -411,7 +412,7 @@ describe('characters and tag implications', () => {
     const saffron = randomUnit(900);
     const media = [await addMedia(), await addMedia()];
     const dets = media.flatMap((id, i) => detect(id, [near(saffron, randomUnit(910 + i), 0.93)]));
-    expect(clusterDetections(dets, params)).toEqual({ assigned: 0, created: 1 });
+    expect(await clusterDetections(dets, params)).toEqual({ assigned: 0, created: 1 });
     const charId = (
       sqlite.query('SELECT character_id FROM character_detections WHERE id = ?').get(dets[0]) as {
         character_id: number;
@@ -430,7 +431,7 @@ describe('characters and tag implications', () => {
 
     const later = await addMedia();
     const [det] = detect(later, [near(saffron, randomUnit(920), 0.93)]);
-    clusterDetections([det], params);
+    await clusterDetections([det], params);
     expect(linksOf('pepper&carrot').map((l) => l.media_id)).toEqual([...media, later]);
 
     await json<CharacterSummary>(post(`/api/characters/${charId}/name`, { name: 'saffron_the_witch' }));
@@ -452,7 +453,7 @@ describe('characters tab API', () => {
       ids[`${key}${i}`] = await addMedia();
       dets[key].push(...detect(ids[`${key}${i}`], [near(base, randomUnit(seed + i), 0.92)]));
     }
-    clusterDetections(dets[key], params);
+    await clusterDetections(dets[key], params);
     return (
       sqlite.query('SELECT character_id FROM character_detections WHERE id = ?').get(dets[key][0]) as {
         character_id: number;
@@ -574,7 +575,7 @@ describe('character links and the other tag writers', () => {
   async function namedCluster(name: string, seed: number, media: number[]): Promise<{ id: number; dets: number[] }> {
     const base = randomUnit(seed);
     const dets = media.flatMap((m, i) => detect(m, [near(base, randomUnit(seed + 10 + i), 0.93)]));
-    clusterDetections(dets, params);
+    await clusterDetections(dets, params);
     const { character_id: id } = sqlite
       .query('SELECT character_id FROM character_detections WHERE id = ?')
       .get(dets[0]) as { character_id: number };
@@ -584,7 +585,7 @@ describe('character links and the other tag writers', () => {
   const newFace = async (seed: number, nearSeed: number) => {
     const media = await addMedia();
     const [det] = detect(media, [near(randomUnit(seed), randomUnit(nearSeed), 0.93)]);
-    clusterDetections([det], params);
+    await clusterDetections([det], params);
     return { media, det };
   };
   const linksWithScore = (tagName: string) =>

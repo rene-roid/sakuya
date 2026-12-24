@@ -8,7 +8,6 @@ import { eq, and, asc, ne } from 'drizzle-orm';
 import { db, sqlite, schema } from '../db';
 import { wrap, intParam, readFormData, sendPrivate } from '../lib/http';
 import { enqueueScanJob } from '../services/scanner';
-import { scheduleAll } from '../services/jobScheduler';
 import { removeMediaRows } from '../services/mediaRemoval';
 import { isUnder } from '../lib/paths';
 import { IMAGE_EXTS, UPLOADS_DIR } from '../lib/config';
@@ -91,7 +90,6 @@ librariesRouter.post(
       })
       .returning()
       .get();
-    scheduleAll();
     res.status(201).json(libraryWithStats(row));
   }),
 );
@@ -124,20 +122,24 @@ librariesRouter.delete(
   '/api/libraries/:id',
   wrap(async (req, res) => {
     const id = intParam(req.params.id);
-    const mediaRows = db
-      .select({ id: schema.media.id, path: schema.media.path, source: schema.media.source })
-      .from(schema.media)
-      .where(eq(schema.media.libraryId, id))
-      .all();
-    removeMediaRows(mediaRows.map((m) => m.id));
-    for (const m of mediaRows) if (m.source === 'upload') fs.rm(m.path, { force: true }, () => {});
+    // The folders go first, so a scan running meanwhile can't add rows back (ownerExists), and the
+    // library last: if the server stops halfway, it is still there to delete again.
+    db.delete(schema.folders).where(eq(schema.folders.libraryId, id)).run();
+    for (;;) {
+      const mediaRows = db
+        .select({ id: schema.media.id, path: schema.media.path, source: schema.media.source })
+        .from(schema.media)
+        .where(eq(schema.media.libraryId, id))
+        .all();
+      // Checked again after each pass: an upload can land while the rows go in steps.
+      if (!mediaRows.length) break;
+      await removeMediaRows(mediaRows.map((m) => m.id));
+      for (const m of mediaRows) if (m.source === 'upload') fs.rm(m.path, { force: true }, () => {});
+    }
     db.transaction((tx) => {
-      tx.delete(schema.folders).where(eq(schema.folders.libraryId, id)).run();
       tx.delete(schema.jobSchedules).where(eq(schema.jobSchedules.libraryId, id)).run();
       tx.delete(schema.libraries).where(eq(schema.libraries.id, id)).run();
     });
-    // Drop this library's interval timers; left armed they tried to scan a missing library forever.
-    scheduleAll();
     res.json({ ok: true });
   }),
 );
@@ -163,6 +165,22 @@ export function attachFolder(
   return { folder, created: true };
 }
 
+/**
+ * Why `folderPath` can't be attached to the library, or null when it can. A file belongs to one library,
+ * so a folder two of them share would stay empty in one, and deleting the other would take its likes and
+ * tags along.
+ */
+export function sharedFolder(libraryId: number, folderPath: string): string | null {
+  const shared = db
+    .select({ name: schema.libraries.name, path: schema.folders.path })
+    .from(schema.folders)
+    .innerJoin(schema.libraries, eq(schema.libraries.id, schema.folders.libraryId))
+    .where(ne(schema.folders.libraryId, libraryId))
+    .all()
+    .find((f) => isUnder(folderPath, f.path) || isUnder(f.path, folderPath));
+  return shared ? `The library "${shared.name}" already covers ${shared.path}` : null;
+}
+
 librariesRouter.post(
   '/api/libraries/:id/folders',
   wrap(async (req, res) => {
@@ -173,6 +191,8 @@ librariesRouter.post(
     if (!fs.existsSync(folderPath) || !fs.statSync(folderPath).isDirectory()) {
       return res.status(400).json({ error: `Not a directory: ${folderPath}` });
     }
+    const shared = sharedFolder(libraryId, folderPath);
+    if (shared) return res.status(409).json({ error: shared });
     const { folder, created } = attachFolder(libraryId, folderPath);
     if (!created) return res.status(409).json({ error: 'Folder already attached' });
     res.status(201).json(folder);
@@ -192,16 +212,17 @@ librariesRouter.delete(
       .from(schema.folders)
       .where(and(eq(schema.folders.libraryId, folder.libraryId), ne(schema.folders.id, id)))
       .all();
-    const rows = db
-      .select({ id: schema.media.id, path: schema.media.path })
-      .from(schema.media)
-      .where(and(eq(schema.media.libraryId, folder.libraryId), eq(schema.media.source, 'folder')))
-      .all();
-    removeMediaRows(
-      rows
+    const mine = () =>
+      db
+        .select({ id: schema.media.id, path: schema.media.path })
+        .from(schema.media)
+        .where(and(eq(schema.media.libraryId, folder.libraryId), eq(schema.media.source, 'folder')))
+        .all()
         .filter((m) => isUnder(m.path, folder.path) && !others.some((other) => isUnder(m.path, other.path)))
-        .map((m) => m.id),
-    );
+        .map((m) => m.id);
+    // Checked again after each pass, as a scan running meanwhile can add rows back until the folder is
+    // gone. The folder goes last: if the server stops halfway, it is still there to remove again.
+    for (let ids = mine(); ids.length; ids = mine()) await removeMediaRows(ids);
     db.delete(schema.folders).where(eq(schema.folders.id, id)).run();
     res.json({ ok: true });
   }),

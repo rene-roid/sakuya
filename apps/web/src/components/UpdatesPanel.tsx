@@ -3,6 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import { desktopBridge, useDesktopUpdates, type DesktopUpdateState } from '../lib/desktop';
 import { compareVersions, latestRelease } from '../lib/latestRelease';
+import { ToggleSwitch } from '../routes/settings/ToggleSwitch';
 
 const KIND_LABEL = { desktop: 'Desktop app', docker: 'Docker', source: 'From source' } as const;
 
@@ -44,7 +45,11 @@ export function UpdatesPanel() {
           title="Update automatically"
           desc="Download new versions in the background and install them when Sakuya restarts. The database is backed up first."
         >
-          <Switch checked={desktop.autoUpdate} onChange={(on) => desktopBridge()?.updates.setAutoUpdate(on)} />
+          <ToggleSwitch
+            label="Update automatically"
+            checked={desktop.autoUpdate}
+            onChange={(on) => desktopBridge()?.updates.setAutoUpdate(on)}
+          />
         </Row>
       )}
     </div>
@@ -134,24 +139,5 @@ function ReleaseCheck({ current }: { current: string | undefined }) {
         {check.isPending ? 'Checking…' : 'Check now'}
       </Button>
     </>
-  );
-}
-
-function Switch({ checked, onChange }: { checked: boolean; onChange: (value: boolean) => void }) {
-  return (
-    <button
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className={`relative h-6 w-11 flex-none cursor-pointer rounded-full transition-colors ${
-        checked ? 'bg-accent' : 'bg-zinc-700'
-      }`}
-    >
-      <span
-        className={`absolute top-0.5 left-0 h-5 w-5 rounded-full bg-white transition-transform ${
-          checked ? 'translate-x-[22px]' : 'translate-x-0.5'
-        }`}
-      />
-    </button>
   );
 }

@@ -21,9 +21,10 @@ INSERT INTO folders (library_id, path, status, created_at) VALUES
 `);
 previous.close();
 
-const { sqlite } = await import('./db');
+const { sqlite, resetInterrupted } = await import('./db');
 
 test('a folder left scanning by a crash reads as errored after a restart', () => {
+  resetInterrupted();
   expect(sqlite.query('SELECT path, status FROM folders ORDER BY id').all()).toEqual([
     { path: '/media/interrupted', status: 'error' },
     { path: '/media/finished', status: 'indexed' },

@@ -97,6 +97,10 @@ export function NamePicker({
   const list = (value.trim() || options.length > 0) && (
     <div
       role="listbox"
+      // Wider than the input on small cards: near the right edge it grows to the left instead.
+      ref={(el) => {
+        if (el && !inline && el.getBoundingClientRect().right > document.documentElement.clientWidth) el.style.left = 'auto';
+      }}
       className={
         inline
           ? 'mt-1 flex flex-col'

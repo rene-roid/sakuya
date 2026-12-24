@@ -56,6 +56,8 @@ export default defineConfig({
       '/api': {
         target: `http://${apiHost.includes(':') ? `[${apiHost}]` : apiHost}:${config.server.port}`,
         changeOrigin: true,
+        // The login limit counts attempts per device, so the server has to know which one is asking.
+        xfwd: true,
       },
     },
   },

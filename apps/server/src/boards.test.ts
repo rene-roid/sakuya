@@ -3,8 +3,8 @@ import { eq } from 'drizzle-orm';
 import { useTestConfig } from './testConfig';
 
 // Point the server at a throwaway data dir before anything opens the real database.
-useTestConfig('boards', { port: 38771 });
-const BASE = 'http://localhost:38771';
+useTestConfig('boards', { port: 18771 });
+const BASE = 'http://localhost:18771';
 
 const { db, sqlite, schema } = await import('./db');
 await import('./index'); // starts listening on PORT

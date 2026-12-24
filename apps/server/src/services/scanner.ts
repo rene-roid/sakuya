@@ -1,20 +1,21 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import sharp from 'sharp';
+import sharp, { type Metadata } from 'sharp';
 import { eq, and } from 'drizzle-orm';
 import { db, sqlite, schema } from '../db';
 import { IMAGE_EXTS, VIDEO_EXTS } from '../lib/config';
 import { gifsAsVideos } from '../lib/settings';
-import { generateThumbnail } from './thumbnailer';
+import { generateThumbnail, imageHash } from './thumbnailer';
 import { removeSprite } from './videoSprite';
 import { transcodePathFor } from './transcoder';
 import { removeMediaRows } from './mediaRemoval';
+import { characterCropDirFor } from './characters';
 import { isUnder } from '../lib/paths';
 import { enqueueJob, eachWithProgress, FILE_WORKERS, type JobHandle } from './jobQueue';
 import { dispatchAfterScan } from './jobScheduler';
 import { tryConvertUgoiraZip } from './ugoira';
-import { computeDHash } from './perceptualHash';
 import { phashColumns } from '../lib/phashBands';
 import { run, FFPROBE_PATH } from '../lib/run';
 import { sidecarFor, syncSidecar } from './sidecar';
@@ -51,7 +52,15 @@ export async function probeVideo(filePath: string): Promise<ProbeResult> {
 }
 
 async function probeImage(filePath: string): Promise<ProbeResult> {
-  const meta = await sharp(filePath).metadata();
+  let meta: Metadata;
+  try {
+    meta = await sharp(filePath).metadata();
+  } catch (err) {
+    // sharp has no BMP reader; ffmpeg does. ffprobe also "opens" garbage, but finds no size in it.
+    const probe = await probeVideo(filePath).catch(() => null);
+    if (!probe?.width) throw err;
+    return { ...probe, durationSeconds: null };
+  }
   const swap = (meta.orientation ?? 1) >= 5;
   return {
     width: (swap ? meta.height : meta.width) ?? null,
@@ -137,6 +146,28 @@ function ownerExists(filePath: string, libraryId: number, source: 'folder' | 'up
 }
 
 /**
+ * The row a new file already has when it was renamed or moved on disk: same library, same content, and
+ * nothing left at the old path. Indexing it as new would lose its likes, tags, boards and history to the
+ * prune at the end of the scan.
+ */
+function movedFrom(libraryId: number, contentHash: string, size: number, type: 'image' | 'video') {
+  return db
+    .select()
+    .from(schema.media)
+    .where(
+      and(
+        eq(schema.media.contentHash, contentHash),
+        eq(schema.media.libraryId, libraryId),
+        eq(schema.media.sizeBytes, size),
+        eq(schema.media.type, type),
+        eq(schema.media.source, 'folder'),
+      ),
+    )
+    .all()
+    .find((row) => !existsSync(row.path));
+}
+
+/**
  * Index a single file into `media` (used by both folder scans and uploads).
  * Returns the media id, or null if the file is unchanged since last index.
  */
@@ -158,14 +189,20 @@ export async function indexFile(
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw err;
   }
-  const existing = db.select().from(schema.media).where(eq(schema.media.path, filePath)).get();
-  if (existing && existing.mtime === Math.round(stat.mtimeMs) && existing.sizeBytes === stat.size) {
+  const atPath = db.select().from(schema.media).where(eq(schema.media.path, filePath)).get();
+  if (atPath && atPath.mtime === Math.round(stat.mtimeMs) && atPath.sizeBytes === stat.size) {
     return null; // unchanged
   }
   const contentHash = await hashFile(filePath, stat.size);
+  const existing = atPath ?? (source === 'folder' ? movedFrom(libraryId, contentHash, stat.size, type) : undefined);
   if (existing && existing.contentHash === contentHash && existing.thumbnailPath) {
     db.update(schema.media)
-      .set({ mtime: Math.round(stat.mtimeMs), sizeBytes: stat.size })
+      .set({
+        path: filePath,
+        filename: path.basename(filePath),
+        mtime: Math.round(stat.mtimeMs),
+        sizeBytes: stat.size,
+      })
       .where(eq(schema.media.id, existing.id))
       .run();
     return null;
@@ -200,6 +237,12 @@ export async function indexFile(
       .where(eq(schema.media.id, existing.id))
       .run();
     if (contentChanged) {
+      // Characters and the search embedding were read off the old picture too. Without these rows the
+      // after-scan jobs look at the new one.
+      for (const table of ['character_scans', 'character_detections', 'media_embeddings']) {
+        sqlite.query(`DELETE FROM ${table} WHERE media_id = ?`).run(existing.id);
+      }
+      await fs.rm(characterCropDirFor(existing.id), { recursive: true, force: true });
       await fs.rm(transcodePathFor(existing.id), { force: true });
       removeSprite(existing.id);
     }
@@ -216,7 +259,7 @@ export async function indexFile(
   }
   if (type === 'image') {
     try {
-      const phash = await computeDHash(filePath);
+      const phash = await imageHash(filePath, mediaId);
       db.update(schema.media).set(phashColumns(phash)).where(eq(schema.media.id, mediaId)).run();
     } catch (err) {
       console.error(`perceptual hash failed for ${filePath}:`, err);
@@ -237,6 +280,8 @@ export async function indexFile(
  * restore them from, so those rows are withheld and the folder is flagged instead. A folder that
  * really was emptied can be detached from its library, which removes its rows.
  *
+ * The same goes for a drive mounted somewhere inside the root: see inUnmountedFolder.
+ *
  * Rows under `nestedRoots`, deeper folders of the same library, belong to those folders, so an
  * unmounted inner folder gets its own guard instead of being pruned through the outer one.
  */
@@ -246,14 +291,17 @@ async function pruneMissing(
   nestedRoots: string[],
   rootHasFiles: boolean,
   walked: Set<string>,
-): Promise<{ removed: number; withheld: number }> {
+): Promise<{ removed: number; withheld: number; unmounted: string[] }> {
   const rows = db
-    .select({ id: schema.media.id, path: schema.media.path })
+    .select({ id: schema.media.id, path: schema.media.path, indexedAt: schema.media.indexedAt })
     .from(schema.media)
     .where(and(eq(schema.media.libraryId, libraryId), eq(schema.media.source, 'folder')))
     .all()
     .filter((row) => isUnder(row.path, rootPath) && !nestedRoots.some((nested) => isUnder(row.path, nested)));
   const gone: number[] = [];
+  const unmounted = new Set<string>();
+  const folders = new Map<string, number | null>();
+  let withheld = 0;
   for (const row of rows) {
     if (walked.has(row.path)) continue;
     try {
@@ -262,12 +310,46 @@ async function pruneMissing(
       // Only a path that doesn't exist is gone. EACCES, EIO or a stale network mount says nothing
       // about whether the file was deleted.
       const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT' || code === 'ENOTDIR') gone.push(row.id);
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') continue;
+      const mountPoint = await inUnmountedFolder(row, rootPath, folders);
+      if (mountPoint) {
+        unmounted.add(mountPoint);
+        withheld++;
+      } else gone.push(row.id);
     }
   }
-  if (!rootHasFiles && gone.length > 0 && gone.length === rows.length) return { removed: 0, withheld: gone.length };
-  removeMediaRows(gone);
-  return { removed: gone.length, withheld: 0 };
+  if (!rootHasFiles && gone.length > 0 && gone.length + withheld === rows.length) {
+    return { removed: 0, withheld: rows.length, unmounted: [rootPath] };
+  }
+  await removeMediaRows(gone);
+  return { removed: gone.length, withheld, unmounted: [...unmounted] };
+}
+
+/**
+ * The empty folder a missing file seems to have been mounted over, or null when it was simply deleted.
+ * An unmounted drive leaves its mount point behind, empty and last changed before the file was ever
+ * indexed there. Deleting files from a real folder changes that folder's time instead.
+ *
+ * `folders` remembers each folder looked at: its modification time when empty, null when not.
+ */
+async function inUnmountedFolder(
+  row: { path: string; indexedAt: number | null },
+  rootPath: string,
+  folders: Map<string, number | null>,
+): Promise<string | null> {
+  for (let dir = path.dirname(row.path); dir !== rootPath && isUnder(dir, rootPath); dir = path.dirname(dir)) {
+    let emptySince = folders.get(dir);
+    if (emptySince === undefined) {
+      try {
+        emptySince = (await fs.readdir(dir)).length ? null : (await fs.stat(dir)).mtimeMs;
+      } catch {
+        continue; // gone as well: the nearest folder still there decides
+      }
+      folders.set(dir, emptySince);
+    }
+    return emptySince !== null && row.indexedAt !== null && emptySince < row.indexedAt ? dir : null;
+  }
+  return null;
 }
 
 /**
@@ -302,7 +384,7 @@ export function enqueueGifReclassifyJob(toVideo: boolean) {
               .where(eq(schema.media.id, row.id))
               .run();
           } else {
-            const phash = await computeDHash(row.path).catch(() => null);
+            const phash = await imageHash(row.path, row.id).catch(() => null);
             db.update(schema.media)
               .set({ type: 'image', durationSeconds: null, ...phashColumns(phash) })
               .where(eq(schema.media.id, row.id))
@@ -391,7 +473,7 @@ export function enqueueScanJob(libraryId: number) {
         const result = await pruneMissing(libraryId, folder.path, nested, rootHasFiles, walked);
         pruned += result.removed;
         withheld += result.withheld;
-        if (result.withheld) unreachable.push(folder.path);
+        unreachable.push(...result.unmounted);
         db.update(schema.folders)
           .set({ status: errors > 0 || result.withheld ? 'error' : 'indexed' })
           .where(eq(schema.folders.id, folder.id))

@@ -81,6 +81,23 @@ export function isAuthed(req: Request): boolean {
   return verifyToken(readAuthCookie(req)) || desktopTokenMatches(req);
 }
 
+/**
+ * With login off, any page open in the browser could post to this server: a form or a no-cors fetch needs
+ * no permission, only an address. On https and localhost browsers say where such a request comes from.
+ * Elsewhere they only send an Origin, which a proxy can make impossible to compare; there the request must
+ * carry something another website has to ask permission for: JSON, or the header the web app sends.
+ * Clients that aren't browsers send neither and are let through.
+ */
+export const refuseCrossSiteWrites: RequestHandler = (req, res, next) => {
+  const { origin, 'sec-fetch-site': site, 'content-type': type, 'x-sakuya': ours } = req.headers;
+  const foreign = site ? site === 'cross-site' : !!origin && !ours && !type?.startsWith('application/json');
+  if (foreign && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    res.status(403).json({ error: 'Refused a request from another website' });
+    return;
+  }
+  next();
+};
+
 export const requireAuth: RequestHandler = (req, res, next) => {
   if (isAuthed(req)) return next();
   res.status(401).json({ error: 'Unauthorized' });

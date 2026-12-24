@@ -4,15 +4,15 @@ import { eq, and, isNull } from 'drizzle-orm';
 import { db, sqlite, schema } from '../db';
 import { MODEL_PATH, MODEL_TAGS_PATH, modelRepoBase, MODEL_REGISTRY } from '../lib/config';
 import { confidenceThresholds, getSetting, setSetting, type TagThresholds } from '../lib/settings';
-import { thumbPathFor } from './thumbnailer';
+import { imageHash, thumbPathFor } from './thumbnailer';
 import { distinctFrames, frameSignature, frameTimes, withVideoFrames } from './videoFrames';
 import { enqueueJob, eachWithProgress, FILE_WORKERS, type JobHandle } from './jobQueue';
-import { computeDHash } from './perceptualHash';
 import { bumpTasteVersion } from '../lib/tasteVersion';
 import { phashColumns } from '../lib/phashBands';
 import { chunkIds, mediaIdsWhere } from '../lib/mediaByIds';
 import { downloadFile } from '../lib/download';
 import { createModelSession } from '../lib/modelSession';
+import { rewritingLinks } from '../lib/searchIndex';
 import { ensureTag, impliedOn, linkTag, recomputeImplied, resolveSibling } from './tagRelations';
 import type { TaggerStatus, TagCategory } from '@sakuya/shared';
 
@@ -191,6 +191,18 @@ export function upsertTag(name: string, category: TagCategory): number {
 }
 
 let tagLinksChanges = 0;
+let linksChangedAt = 0;
+/** How often caches of tag links follow a tag job, which changes them every few seconds for hours. */
+const TAG_JOB_REFRESH_MS = 30_000;
+
+/** Tell the caches built from media_tags that it changed. */
+function noteLinksChanged(): void {
+  linksChangedAt = Date.now();
+  tagLinksChanges++;
+  // Every path that changes which tags are on which media lands here, including the AI tag job,
+  // so this is the one place the Discover taste profile needs invalidating for tag writes.
+  bumpTasteVersion();
+}
 
 /**
  * Moves whenever a media gains or loses a tag. Every media_tags write reaches refreshUsageCounts,
@@ -202,7 +214,11 @@ export function tagLinksVersion(): number {
 
 export function refreshUsageCounts(tagIds: number[]): void {
   if (!tagIds.length) return;
-  tagLinksChanges++;
+  recount(tagIds);
+  noteLinksChanged();
+}
+
+function recount(tagIds: number[]): void {
   // Chunked: a library delete can touch most of the tag vocabulary at once.
   for (const part of chunkIds(tagIds)) {
     const placeholders = part.map(() => '?').join(',');
@@ -212,9 +228,6 @@ export function refreshUsageCounts(tagIds: number[]): void {
       )
       .run(...part);
   }
-  // Every path that changes which tags are on which media lands here, including the AI tag job,
-  // so this is the one place the Discover taste profile needs invalidating for tag writes.
-  bumpTasteVersion();
 }
 
 const unlinkReturningSource = sqlite.prepare(
@@ -296,10 +309,11 @@ export function applyPredictedTags(mediaId: number, predicted: PredictedTag[]): 
   const vetoed = new Set((vetoedIds.all(mediaId) as { tag_id: number }[]).map((r) => r.tag_id));
   let kept = 0;
   // One transaction for the swap: the old AI tags and the new ones commit together, so a reader
-  // never sees the item momentarily untagged, and the ~30 inserts (each rewriting the item's
-  // search-index row via trigger) share one commit instead of paying one each.
+  // never sees the item momentarily untagged.
   const touched = new Set<number>();
-  sqlite.transaction(() => {
+  rewritingLinks(mediaId, () => {
+    // Deleted while the model ran: media_tags has no foreign key to refuse links to a missing row.
+    if (!sqlite.query('SELECT 1 FROM media WHERE id = ?').get(mediaId)) return;
     const oldAi = db
       .select({ tagId: schema.mediaTags.tagId })
       .from(schema.mediaTags)
@@ -322,8 +336,11 @@ export function applyPredictedTags(mediaId: number, predicted: PredictedTag[]): 
     }
     for (const tagId of recomputeImplied([mediaId])) touched.add(tagId);
     db.update(schema.media).set({ taggedAt: Date.now() }).where(eq(schema.media.id, mediaId)).run();
-    refreshUsageCounts([...touched]);
-  })();
+    recount([...touched]);
+  });
+  // A tag job lands here every few seconds, and each notice makes the next Discover page and library
+  // tag list rebuild from scratch. runTagJob sends the last one.
+  if (Date.now() - linksChangedAt >= TAG_JOB_REFRESH_MS) noteLinksChanged();
   return kept;
 }
 
@@ -340,16 +357,13 @@ export async function runTagJob(job: JobHandle, mediaIds: number[]): Promise<str
     (id) => `tagging failed for media ${id}:`,
     tagOneMedia,
   );
+  noteLinksChanged();
   const tagged = mediaIds.length - errors;
   return `Completed. ${tagged} files tagged${errors ? `, ${errors} errors` : ''}.`;
 }
 
 export function unhashedImageIds(libraryId?: number): number[] {
   return mediaIdsWhere(and(eq(schema.media.type, 'image'), isNull(schema.media.perceptualHash)), libraryId);
-}
-
-export function enqueueHashJob(mediaIds: number[]) {
-  return enqueueJob('hash', `Compute image hashes (${mediaIds.length} files)`, (job) => runHashJob(job, mediaIds));
 }
 
 export async function runHashJob(job: JobHandle, mediaIds: number[]): Promise<string> {
@@ -363,7 +377,7 @@ export async function runHashJob(job: JobHandle, mediaIds: number[]): Promise<st
     async (id) => {
       const row = db.select().from(schema.media).where(eq(schema.media.id, id)).get();
       if (!row || row.type !== 'image' || !fs.existsSync(row.path)) return;
-      const hash = await computeDHash(row.path);
+      const hash = await imageHash(row.path, id);
       db.update(schema.media).set(phashColumns(hash)).where(eq(schema.media.id, id)).run();
       hashed++;
     },

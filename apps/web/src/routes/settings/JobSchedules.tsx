@@ -43,13 +43,19 @@ export function valueToPatch(value: SelectValue, jobType: ScheduleJobType, libra
   return { ...base, mode: 'interval', intervalMinutes: minutes, useGlobal: false };
 }
 
+export const runNowToast = ({ started }: { started: number }) =>
+  toast(started === 0 ? 'Nothing to run' : `${started} job${started === 1 ? '' : 's'} started`);
+
 export function ScheduleSelect({
+  label,
   value,
   disabled,
   onChange,
   showInherit,
   showAfterScan,
 }: {
+  /** What a screen reader calls it. */
+  label: string;
   value: SelectValue;
   disabled?: boolean;
   onChange: (next: SelectValue) => void;
@@ -58,6 +64,7 @@ export function ScheduleSelect({
 }) {
   return (
     <select
+      aria-label={label}
       value={value}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value as SelectValue)}
@@ -90,7 +97,7 @@ export function PerLibrarySchedules() {
 
   const runNowMutation = useMutation({
     mutationFn: (libraryId: number) => api.runJobsNow({ libraryId }),
-    onSuccess: () => toast('Jobs enqueued'),
+    onSuccess: runNowToast,
   });
 
   if (libraries && libraries.length === 0) {
@@ -129,11 +136,8 @@ function LibraryScheduleCard({
   runPending: boolean;
 }) {
   const perLibraryTypes = JOB_TYPES.filter((jt) => jt.key !== 'cleanup');
-  const customJobs = perLibraryTypes.filter((jt) => {
-    const s = schedules?.[jt.key];
-    return s && !s.useGlobal && s.mode !== 'off';
-  });
-  const hasCustom = customJobs.length > 0;
+  // Off is an override too: it stops what the global schedule would run.
+  const hasCustom = perLibraryTypes.some((jt) => scheduleToValue(schedules?.[jt.key], 'per-library') !== 'inherit');
 
   const [expanded, setExpanded] = useState(() => hasCustom);
 
@@ -198,6 +202,7 @@ function LibraryScheduleCard({
                     )}
                   </div>
                   <ScheduleSelect
+                    label={`${jt.label} schedule for ${lib.name}`}
                     value={value}
                     disabled={pending}
                     onChange={(next) => onChange(valueToPatch(next, jt.key, lib.id))}

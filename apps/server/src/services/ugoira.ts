@@ -62,6 +62,10 @@ export async function tryConvertUgoiraZip(zipPath: string): Promise<string | nul
     const tmpGif = `${gifPath}.part`;
     await run(FFMPEG_PATH, [
       '-y',
+      // A frame that doesn't decode fails the conversion. Skipped over, it left a shorter gif and the
+      // zip, the only copy of the other frames, was deleted.
+      '-xerror',
+      '-err_detect', 'explode',
       '-f', 'concat',
       '-safe', '0',
       '-i', listPath,

@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import type { MediaDetail } from '@sakuya/shared';
 import { useTestConfig } from './testConfig';
 
-const PORT = 38991;
+const PORT = 18991;
 const dataDir = useTestConfig('thumbnails', { port: PORT });
 const BASE = `http://localhost:${PORT}`;
 

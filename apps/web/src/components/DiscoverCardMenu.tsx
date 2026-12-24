@@ -65,7 +65,7 @@ export function DiscoverCardMenu({ item }: { item: Media }) {
           setAnchor(anchor ? null : button.current!.getBoundingClientRect());
         }}
         className={`flex h-[22px] w-[22px] cursor-pointer items-center justify-center rounded-md bg-black/55 text-white/90 backdrop-blur transition-opacity hover:bg-black/75 ${
-          anchor ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100'
+          anchor ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100'
         }`}
       >
         <MoreHorizontal size={15} />

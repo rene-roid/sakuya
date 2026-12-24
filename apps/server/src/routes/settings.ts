@@ -5,13 +5,13 @@ import { z } from 'zod';
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { sqlite, db, schema } from '../db';
 import { wrap } from '../lib/http';
-import { DEFAULTS, getAllSettings, getSetting, setSetting, gifsAsVideos } from '../lib/settings';
+import { DEFAULTS, MIN_THRESHOLD, getAllSettings, getSetting, setSetting, gifsAsVideos } from '../lib/settings';
 import { THUMBS_DIR, DB_PATH, APP_VERSION, DATA_DIR, DATA_DIR_PINNED, HOME_DATA_DIR, LOCAL_DATA_DIR } from '../lib/config';
 import { migrateDataDir } from '../lib/storage';
 import { enqueueBulkThumbnailRegenerate } from '../services/thumbnailer';
 import { enqueueBulkTranscodeCheck } from '../services/transcoder';
 import { enqueueGifReclassifyJob } from '../services/scanner';
-import { resolveSchedule, scheduleAll } from '../services/jobScheduler';
+import { resolveSchedule } from '../services/jobScheduler';
 import { installKind } from '../lib/installKind';
 import { performCleanup } from '../services/cleanup';
 import { SCHEDULE_JOB_TYPES, SCHEDULE_MODES, type SystemInfo, type StorageInfo, type JobSchedule, type JobSchedulesPayload } from '@sakuya/shared';
@@ -21,7 +21,19 @@ export const settingsRouter = Router();
 // tagger_model is switched through /api/tagger/select, which also drops the downloaded model.
 const EDITABLE_KEYS = new Set(Object.keys(DEFAULTS).filter((key) => key !== 'tagger_model'));
 
-const UI_STYLES = new Set(['glass', 'classic']);
+const between = (min: number, max: number) => (value: string) =>
+  /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max;
+
+/** What each setting accepts. The rest are switches: '0' or '1'. */
+const VALID: Record<string, (value: string) => boolean> = {
+  ui_style: (value) => value === 'glass' || value === 'classic',
+  accent_color: (value) => /^#[0-9a-f]{6}$/i.test(value),
+  confidence_threshold: between(MIN_THRESHOLD, 100),
+  confidence_threshold_character: between(MIN_THRESHOLD, 100),
+  downloader_concurrency: between(1, 8),
+  backup_keep: between(1, 1000),
+};
+const isSwitch = (value: string) => value === '0' || value === '1';
 
 settingsRouter.get(
   '/api/settings',
@@ -38,9 +50,9 @@ settingsRouter.patch(
     // ahead of the bad one and then reporting failure.
     const invalid = Object.keys(body).find((key) => !EDITABLE_KEYS.has(key));
     if (invalid) return res.status(400).json({ error: `Setting not editable: ${invalid}` });
-    if (body.ui_style !== undefined && !UI_STYLES.has(body.ui_style)) {
-      return res.status(400).json({ error: `Unknown ui_style: ${body.ui_style}` });
-    }
+    // Stored as given, a value no reader understands looks saved and does nothing.
+    const wrong = Object.entries(body).find(([key, value]) => !(VALID[key] ?? isSwitch)(value));
+    if (wrong) return res.status(400).json({ error: `Invalid value for ${wrong[0]}: ${wrong[1]}` });
     for (const [key, value] of Object.entries(body)) {
       if (key === 'gifs_as_videos' && value !== getSetting(key)) {
         enqueueGifReclassifyJob(value === '1');
@@ -100,7 +112,11 @@ settingsRouter.post(
   wrap(async (req, res) => {
     const { target } = z.object({ target: z.enum(['home', 'local']) }).parse(req.body);
     if (DATA_DIR_PINNED) {
-      return res.status(400).json({ error: 'server.dataDir is set in sakuya.config.json — change it there instead.' });
+      const error =
+        DATA_DIR_PINNED === 'desktop'
+          ? 'The desktop app always keeps its data in the home folder.'
+          : 'server.dataDir is set in sakuya.config.json — change it there instead.';
+      return res.status(400).json({ error });
     }
     const to = target === 'home' ? HOME_DATA_DIR : LOCAL_DATA_DIR;
     if (to === DATA_DIR) return res.status(400).json({ error: 'Data is already stored there.' });
@@ -112,8 +128,8 @@ settingsRouter.post(
     try {
       migrateDataDir(DATA_DIR, to);
     } catch (err) {
-      // The DB handle is gone either way, so the process is unusable — restart picks up the
-      // untouched original.
+      // The DB handle is gone either way, so the process is unusable. The target is only put in place
+      // once complete, so a restart picks up the untouched original.
       setTimeout(() => process.exit(1), 200);
       throw err;
     }
@@ -205,7 +221,6 @@ settingsRouter.patch(
     if (existing) db.update(schema.jobSchedules).set(merged).where(where).run();
     else db.insert(schema.jobSchedules).values(merged).run();
 
-    scheduleAll();
     res.json({ ok: true });
   }),
 );

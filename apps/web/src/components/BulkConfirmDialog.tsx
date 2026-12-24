@@ -14,7 +14,7 @@ export interface BulkChangeRow {
 }
 
 /** Past this, the list is summarised — a 5000-row DOM list helps nobody and janks the dialog. */
-const MAX_ROWS = 200;
+export const MAX_ROWS = 200;
 
 /**
  * Confirmation step shared by every bulk action. It always renders the full per-file change
@@ -46,6 +46,7 @@ export function BulkConfirmDialog({
 
   return (
     <Modal
+      label={title}
       onClose={busy ? undefined : onCancel}
       className="flex max-h-[80vh] w-full max-w-[560px] flex-col rounded-xl border border-line bg-surface p-5"
     >

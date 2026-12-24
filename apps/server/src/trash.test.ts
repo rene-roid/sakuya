@@ -5,12 +5,12 @@ import sharp from 'sharp';
 import type { MediaDetail, MediaListResponse, TrashPayload } from '@sakuya/shared';
 import { useTestConfig, waitForJob } from './testConfig';
 
-const PORT = 38989; // P02
+const PORT = 18989; // P02
 const dataDir = useTestConfig('trash', { port: PORT });
 const BASE = `http://localhost:${PORT}`;
 
 const { sqlite } = await import('./db');
-const { emptyTrash, moveFile, TRASH_DIR } = await import('./services/trash');
+const { emptyTrash, moveFile, recoverInterruptedDeletes, TRASH_DIR } = await import('./services/trash');
 await import('./index');
 
 const root = path.join(dataDir, 'library');
@@ -259,7 +259,8 @@ test('emptying the trash while a bulk delete is still moving files leaves that d
   expect((await send('POST', `/api/trash/${item.id}/restore`)).status).toBe(200);
   expect(fs.existsSync(path.join(bulk, item.filename))).toBe(true);
   await send('DELETE', '/api/trash');
-});
+  // 120 thumbnails take longer than the default 5 s on a busy machine.
+}, 30_000);
 
 test('a delete whose database write fails puts the file and its thumbnail and transcode back', async () => {
   await writeImage('orange.png', '#ff8800');
@@ -301,4 +302,35 @@ test('a gallery-dl sidecar goes to the trash with its file and comes back on res
   expect((await getJson<MediaDetail>(`/api/media/${id}`)).tags.map((t) => `${t.name}:${t.source}`)).toEqual([
     'david_revoy:meta',
   ]);
+});
+
+test('files a killed server had already moved go back where they were', async () => {
+  await writeImage('killed.png', '#0a0b0c');
+  await scan();
+  const id = idOf('killed.png')!;
+  // The state between moving the file and writing its trash row.
+  const entry = path.join(TRASH_DIR, `abc123-${id}`);
+  fs.mkdirSync(entry, { recursive: true });
+  fs.renameSync(path.join(root, 'killed.png'), path.join(entry, 'killed.png'));
+  const leftover = path.join(TRASH_DIR, 'abc123-999999');
+  fs.mkdirSync(leftover);
+
+  await recoverInterruptedDeletes();
+  expect(fs.existsSync(path.join(root, 'killed.png'))).toBe(true);
+  expect(fs.existsSync(entry)).toBe(false);
+  // Nothing in the library claims this one, so it is left for "Empty trash".
+  expect(fs.existsSync(leftover)).toBe(true);
+  fs.rmdirSync(leftover);
+});
+
+test('a tag merged away while its item was in the trash comes back as the tag it was merged into', async () => {
+  await writeImage('merged.png', '#0d0e0f');
+  await scan();
+  const id = idOf('merged.png')!;
+  await send('PATCH', `/api/media/${id}/tags`, { add: ['old_name'] });
+  await send('DELETE', `/api/media/${id}`);
+  expect((await send('POST', '/api/tag-relations/siblings', { from: 'old_name', to: 'new_name' })).status).toBeLessThan(300);
+  const item = (await getJson<TrashPayload>('/api/trash')).items.find((i) => i.mediaId === id)!;
+  await send('POST', `/api/trash/${item.id}/restore`);
+  expect((await getJson<MediaDetail>(`/api/media/${id}`)).tags.map((t) => t.name)).toEqual(['new_name']);
 });

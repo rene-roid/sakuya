@@ -53,12 +53,14 @@ The roadmap plan asked for ten live test lanes per PR on cloud VMs and a 30 to 6
 - While a modal is open (style picker, What's new), the update toast's Restart button cannot be clicked until the modal closes.
 - An AppImage with the version in its file name is renamed on update, so a hand-made desktop shortcut to the old file breaks. The autostart entry is re-pointed.
 - If ffprobe reports a longer duration than a video really has, the last frames of a short clip's sprite are black.
-- On phones the Explore sidebar's rename pencil needs hover, so rename from the viewer's tag menu instead.
 - The Discover folder cap cannot hold on a library with fewer than 5 folders.
 - A database whose characters already point at a tag that was merged away before the review fixes is not repaired. The fix only stops new cases; renaming the character onto the merge target repairs one by hand.
 - No test covers restoring a gallery-dl sidecar when its file comes back under a "(restored)" name.
 - Folders that a removed download's files came from are kept even when empty, so a restore from the trash still has a folder to go back to.
 - After a failed desktop update install, the code that restarts the server in `desktop/main.js` passed a syntax check but never ran under Electron; only `desktop/updates.js` is under test.
+- A web page can still read from a Sakuya without a login if it points its own domain at this machine (DNS rebinding). Writes from other websites are refused; checking the `Host` header would also refuse people who use a name of their own. Turn login on if that matters.
+- In Docker every client reaches the server through the web container, so five wrong passwords from one device lock all of them out for ten minutes.
+- Deleting a library of 100,000 files takes about a minute. The time goes into the search index, and other requests are answered meanwhile.
 - No live gallery-dl run (gallery-dl is not installed here). A fake gallery-dl in the tests writes the sidecar.
 
 ## Test data

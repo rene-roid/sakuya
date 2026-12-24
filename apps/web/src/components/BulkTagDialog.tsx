@@ -84,6 +84,7 @@ export function BulkTagDialog({
 
   return (
     <Modal
+      label="Edit tags"
       onClose={onCancel}
       className="flex max-h-[80vh] w-full max-w-[520px] flex-col rounded-xl border border-line bg-surface p-5"
     >
@@ -95,15 +96,17 @@ export function BulkTagDialog({
       <div className="mb-1.5 text-xs font-bold tracking-[0.4px] text-zinc-500">ADD</div>
       <div className="mb-1.5 flex flex-wrap gap-1">
         {CATEGORIES.map((c) => (
-          <div
+          <button
+            type="button"
             key={c}
+            aria-pressed={category === c}
             onClick={() => setCategory(c)}
             className={`cursor-pointer rounded-md px-2 py-1 text-[11px] font-semibold capitalize ${
               category === c ? 'bg-accent text-white' : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'
             }`}
           >
             {categoryLabel(c)}
-          </div>
+          </button>
         ))}
       </div>
       <TagSearchInput

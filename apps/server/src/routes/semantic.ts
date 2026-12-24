@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { wrap } from '../lib/http';
-import { enqueueEmbeddingJob, semanticStatus, unembeddedMediaIds } from '../services/semantic';
+import { catchUpEveryLibrary } from '../services/jobScheduler';
+import { semanticStatus } from '../services/semantic';
 import { clipModelsReady, enqueueClipModelDownload } from '../services/semanticModels';
 
 export const semanticRouter = Router();
@@ -26,8 +27,8 @@ semanticRouter.post(
   '/api/semantic/run',
   wrap(async (_req, res) => {
     if (!clipModelsReady()) return res.status(409).json({ error: 'Search model not downloaded' });
-    const ids = unembeddedMediaIds();
-    if (!ids.length) return res.status(409).json({ error: 'Every file is already indexed' });
-    res.json({ job: enqueueEmbeddingJob(ids, `Index for search (${ids.length} files)`) });
+    const job = catchUpEveryLibrary('embeddings');
+    if (!job) return res.status(409).json({ error: 'Every file is already indexed' });
+    res.json({ job });
   }),
 );

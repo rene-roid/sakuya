@@ -6,7 +6,7 @@ import sharp from 'sharp';
 import type { Media, MediaListResponse, TrashPayload } from '@sakuya/shared';
 import { useTestConfig, waitForJob } from './testConfig';
 
-const PORT = 38977; // V02
+const PORT = 18977; // V02
 const dataDir = useTestConfig('sprite', { port: PORT });
 const BASE = `http://localhost:${PORT}`;
 

@@ -3,7 +3,8 @@ import express from 'express';
 import sharp from 'sharp';
 import { CONFIG, DATA_DIR, CONFIG_FILE, LIMITS, LIMITS_REPORT } from './lib/config';
 import { describeLimits } from './lib/limits';
-import './db';
+import { resetInterrupted } from './db';
+import { killChildren } from './lib/run';
 import { librariesRouter } from './routes/libraries';
 import { mediaRouter } from './routes/media';
 import { discoverRouter } from './routes/discover';
@@ -21,11 +22,13 @@ import { boardsRouter } from './routes/boards';
 import { backupsRouter } from './routes/backups';
 import { trashRouter } from './routes/trash';
 import { authRouter } from './routes/auth';
-import { requireAuth } from './lib/auth';
+import { refuseCrossSiteWrites, requireAuth } from './lib/auth';
 import { serveWebUi } from './webUi';
 import { watchConfigFile } from './lib/authConfig';
-import { scheduleAll } from './services/jobScheduler';
-import { startTrashPurge } from './services/trash';
+import { startScheduler } from './services/jobScheduler';
+import { resumeDownloads } from './services/downloader';
+import { recoverInterruptedDeletes, startTrashPurge } from './services/trash';
+import { clearStaleTranscodes } from './services/transcoder';
 import { clearStaleFrames } from './services/videoFrames';
 
 // Set once here, before any thumbnail or tagger preprocessing can touch it — sharp is a singleton
@@ -39,7 +42,15 @@ if (LIMITS.sharpConcurrency !== null) {
   sharp.concurrency(Math.min(sharp.concurrency(), LIMITS.sharpConcurrency));
 }
 
+// libvips caches decoded files by path, so a WebP replaced on disk kept its old thumbnail, size and
+// hash until a restart. Every file is decoded once or twice, so the cache has nothing to speed up.
+sharp.cache(false);
+
 const app = express();
+// The Vite server and any reverse proxy here connect from loopback: take the client's address from them,
+// or five wrong passwords from one device lock every device out.
+app.set('trust proxy', 'loopback');
+app.use(refuseCrossSiteWrites);
 app.use(express.json({ limit: '2mb' }));
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
@@ -74,18 +85,40 @@ app.use((err: RouteError, _req: express.Request, res: express.Response, _next: e
   res.status(status).json({ error: err?.message ?? 'Internal error', issues: err?.issues });
 });
 
-// Before any job can start: a tag job's frames live here only while it runs.
-clearStaleFrames();
+// ffmpeg and gallery-dl would otherwise outlive the server, and the next start runs a second copy of
+// each next to them. As PID 1 in Docker, a process without a handler ignores SIGTERM altogether.
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    killChildren();
+    process.exit(0);
+  });
+}
 
 const { port, host } = CONFIG.server;
-app.listen(port, host, () => {
+const server = app.listen(port, host, async () => {
+  // Only once the port is ours, and before any job can start: they touch state that belongs to
+  // the running server, and a second copy never gets here.
+  resetInterrupted();
+  clearStaleFrames();
+  clearStaleTranscodes();
   console.log(`Sakuya server listening on http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
   if (host === '127.0.0.1') console.log('Bound to loopback only. Set server.host to 0.0.0.0 to serve other machines.');
   console.log(`Config: ${CONFIG_FILE}`);
   console.log(`Data dir: ${DATA_DIR}`);
   const limits = describeLimits(LIMITS_REPORT);
   if (limits) console.log(limits);
-  scheduleAll();
+  await recoverInterruptedDeletes();
+  startScheduler();
+  resumeDownloads();
   startTrashPurge();
   watchConfigFile();
+});
+
+server.on('error', (err: NodeJS.ErrnoException) => {
+  console.error(
+    err.code === 'EADDRINUSE'
+      ? `[sakuya] Port ${port} is already in use. Is Sakuya already running? Stop it, or change server.port in ${CONFIG_FILE}.`
+      : `[sakuya] Could not listen on ${host}:${port}: ${err.message}`,
+  );
+  process.exit(1);
 });

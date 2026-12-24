@@ -18,7 +18,7 @@ export function ConfirmDialog({
   onCancel: () => void;
 }) {
   return (
-    <Modal onClose={onCancel} className="w-full max-w-[420px] rounded-xl border border-line bg-surface p-5">
+    <Modal label={title} onClose={onCancel} className="w-full max-w-[420px] rounded-xl border border-line bg-surface p-5">
       <div className="mb-2 text-[15px] font-bold">{title}</div>
       <div className="mb-4 text-[12.5px] leading-relaxed text-zinc-400">{body}</div>
       <div className="flex justify-end gap-2">

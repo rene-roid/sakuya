@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import { useTestConfig } from './testConfig';
 
 // Point the server at a throwaway data dir before anything opens the real database.
-useTestConfig('liborder', { port: 38773 });
-const BASE = 'http://localhost:38773';
+useTestConfig('liborder', { port: 18773 });
+const BASE = 'http://localhost:18773';
 
 await import('./index'); // starts listening on PORT
 

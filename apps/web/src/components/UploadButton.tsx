@@ -24,7 +24,7 @@ export function UploadButton({ library }: { library: Library | undefined }) {
         className="flex flex-none cursor-pointer items-center gap-1.5 self-center rounded-btn border border-line px-3 py-1.5 text-[12.5px] font-semibold text-zinc-300 hover:border-line-strong hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 glass:bg-white/[0.04]"
       >
         <Upload size={14} />
-        Upload
+        <span className="max-sm:sr-only">Upload</span>
       </button>
       <input
         ref={input}
@@ -41,7 +41,15 @@ export function UploadButton({ library }: { library: Library | undefined }) {
   );
 }
 
-const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes('Files');
+// Dragging a picture out of the page carries it as a file too, and dropping it back would upload a copy.
+let dragFromPage = false;
+addEventListener('dragstart', () => (dragFromPage = true));
+addEventListener('dragend', () => (dragFromPage = false));
+// A card scrolled out of the list mid-drag never says dragend. There are no pointer events during a
+// drag, so the next one means it is over.
+addEventListener('pointermove', () => (dragFromPage = false));
+
+const hasFiles = (e: DragEvent) => !dragFromPage && e.dataTransfer.types.includes('Files');
 
 /** Accepts files dropped anywhere on `children` and uploads them into `library`. */
 export function UploadDropZone({ library, children }: { library: Library | undefined; children: ReactNode }) {

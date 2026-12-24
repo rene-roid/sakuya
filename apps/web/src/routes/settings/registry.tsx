@@ -281,7 +281,7 @@ export const SETTINGS: readonly SettingEntry[] = [
     section: 'libraries',
     group: 'Indexing',
     label: 'Detect GIFs as videos',
-    description: 'Treat .gif files as videos for filters, badges and duration. New scans pick this up.',
+    description: 'Treat .gif files as videos for filters, badges and duration. Applies to files found from now on.',
     keywords: 'animated classify',
     kind: 'toggle',
     key: 'gifs_as_videos',
@@ -291,7 +291,7 @@ export const SETTINGS: readonly SettingEntry[] = [
     section: 'libraries',
     group: 'Indexing',
     label: 'Reclassify existing GIFs',
-    description: 'Apply the GIF setting to files that are already indexed.',
+    description: 'Apply the setting above to the GIFs that are already indexed.',
     keywords: 'rescan animated',
     kind: 'action',
     button: 'Run now',
@@ -342,7 +342,7 @@ export const SETTINGS: readonly SettingEntry[] = [
     keywords: 'confidence accuracy score cutoff precision',
     kind: 'slider',
     key: 'confidence_threshold',
-    min: 0,
+    min: 5,
     max: 100,
     fallback: 35,
     unit: '%',
@@ -356,7 +356,7 @@ export const SETTINGS: readonly SettingEntry[] = [
     keywords: 'confidence accuracy score cutoff precision character names',
     kind: 'slider',
     key: 'confidence_threshold_character',
-    min: 0,
+    min: 5,
     max: 100,
     fallback: 85,
     unit: '%',
@@ -497,6 +497,12 @@ export const SETTINGS: readonly SettingEntry[] = [
     kind: 'action',
     button: 'Clear',
     tone: 'danger',
+    confirm: {
+      title: 'Clear the thumbnail cache?',
+      danger: true,
+      confirmLabel: 'Clear thumbnails',
+      body: 'Every thumbnail and hover preview is deleted. Each one is made again the next time it is shown, so browsing is slow until then. Your files are not touched.',
+    },
     run: async (queryClient) => {
       const res = await api.clearThumbnails();
       queryClient.invalidateQueries({ queryKey: ['system'] });
@@ -558,7 +564,7 @@ export const SETTINGS: readonly SettingEntry[] = [
     description: 'Look for new and removed files in every library.',
     keywords: 'schedule interval rescan auto-scan',
     kind: 'custom',
-    Control: () => <ScheduleControl jobType="scan" />,
+    Control: () => <ScheduleControl jobType="scan" label="Library scan" />,
   },
   {
     id: 'schedule-tag',
@@ -568,7 +574,7 @@ export const SETTINGS: readonly SettingEntry[] = [
     description: 'Tag what the last scan found. Recommended: after every scan.',
     keywords: 'schedule interval after-scan',
     kind: 'custom',
-    Control: () => <ScheduleControl jobType="tag" />,
+    Control: () => <ScheduleControl jobType="tag" label="AI tagging" />,
   },
   {
     id: 'schedule-hash',
@@ -578,7 +584,7 @@ export const SETTINGS: readonly SettingEntry[] = [
     description: 'Hash new images for similarity search. Recommended: after every scan.',
     keywords: 'schedule interval after-scan phash',
     kind: 'custom',
-    Control: () => <ScheduleControl jobType="hash" />,
+    Control: () => <ScheduleControl jobType="hash" label="Duplicate detection" />,
   },
   {
     id: 'schedule-cleanup',
@@ -588,7 +594,7 @@ export const SETTINGS: readonly SettingEntry[] = [
     description: 'Remove orphaned thumbnails, tag counts and stale job logs.',
     keywords: 'schedule interval maintenance',
     kind: 'custom',
-    Control: () => <ScheduleControl jobType="cleanup" />,
+    Control: () => <ScheduleControl jobType="cleanup" label="Cleanup orphan data" />,
   },
   {
     id: 'schedule-backup',
@@ -598,7 +604,20 @@ export const SETTINGS: readonly SettingEntry[] = [
     description: 'Write a copy of the database to the backups folder. Recommended: daily.',
     keywords: 'schedule interval backup daily snapshot',
     kind: 'custom',
-    Control: () => <ScheduleControl jobType="backup" />,
+    Control: () => <ScheduleControl jobType="backup" label="Database backup" />,
+  },
+  {
+    id: 'downloader-concurrency',
+    section: 'jobs',
+    group: 'Downloads',
+    label: 'Parallel downloads',
+    description: 'How many downloads run at once. The Downloader page has it too.',
+    keywords: 'gallery-dl concurrency simultaneous speed limit',
+    kind: 'slider',
+    key: 'downloader_concurrency',
+    min: 1,
+    max: 8,
+    fallback: 2,
   },
   {
     id: 'library-schedules',
@@ -801,7 +820,6 @@ export const SETTINGS: readonly SettingEntry[] = [
 /** Settings keys with no row here, and where they're set instead. */
 export const KEYS_SET_ELSEWHERE: Partial<Record<SettingsKey, string>> = {
   ui_style_chosen: 'the first-run style picker',
-  downloader_concurrency: 'the Downloader page',
 };
 
 /** Every `Settings` key, so a key added to the shared type fails typecheck here until it gets a home. */

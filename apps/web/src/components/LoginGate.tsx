@@ -34,12 +34,14 @@ export function LoginGate() {
         <input
           type="password"
           autoFocus
+          aria-label="Password"
+          autoComplete="current-password"
           value={secret}
           onChange={(e) => setSecret(e.target.value)}
           placeholder="Password"
           className="w-full rounded-md border border-line-strong bg-zinc-950 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-zinc-500"
         />
-        {error && <p className="mt-2 text-sm text-red-400">{error}</p>}
+        {error && <p role="alert" className="mt-2 text-sm text-red-400">{error}</p>}
         <button
           type="submit"
           disabled={submitting || !secret}

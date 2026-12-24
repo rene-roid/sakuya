@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Images, Pencil, Trash2 } from 'lucide-react';
 import type { BoardWithStats } from '@sakuya/shared';
@@ -7,12 +7,13 @@ import { api, thumbUrl } from '../lib/api';
 import { useFilters } from '../hooks/useFilters';
 import { MediaBrowser } from '../components/MediaBrowser';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { LoadError } from '../components/LoadError';
 import { toast } from '../components/Toast';
 
 /** Index of user-created boards: cover, item count, rename/delete. */
 export function Boards() {
   const queryClient = useQueryClient();
-  const { data: boards } = useQuery({ queryKey: ['boards'], queryFn: api.boards });
+  const { data: boards, error, refetch } = useQuery({ queryKey: ['boards'], queryFn: api.boards });
   const [newName, setNewName] = useState('');
 
   const createMutation = useMutation({
@@ -39,6 +40,7 @@ export function Boards() {
             if (e.key === 'Enter' && newName.trim()) createMutation.mutate();
           }}
           placeholder="New board name"
+          aria-label="New board name"
           className="flex-1 rounded-field border border-line bg-zinc-900 px-3 py-[7px] text-[13px] text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-line-hover"
         />
         <button
@@ -55,6 +57,7 @@ export function Boards() {
           <BoardCard key={board.id} board={board} />
         ))}
       </div>
+      {error && !boards && <LoadError error={error} onRetry={refetch} />}
       {boards && boards.length === 0 && (
         <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-line py-16 text-zinc-500">
           <Images size={34} className="mb-2.5 text-zinc-700" />
@@ -67,7 +70,6 @@ export function Boards() {
 }
 
 function BoardCard({ board }: { board: BoardWithStats }) {
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(board.name);
@@ -91,9 +93,10 @@ function BoardCard({ board }: { board: BoardWithStats }) {
 
   return (
     <div className="group">
-      <div
-        className="relative aspect-[16/10] w-full cursor-pointer overflow-hidden rounded-media border border-line bg-zinc-900 glass:border-white/[0.07] glass:transition-colors glass:hover:border-white/25"
-        onClick={() => navigate(`/boards/${board.id}`)}
+      <Link
+        to={`/boards/${board.id}`}
+        aria-label={board.name}
+        className="relative block aspect-[16/10] w-full overflow-hidden rounded-media border border-line bg-zinc-900 glass:border-white/[0.07] glass:transition-colors glass:hover:border-white/25"
       >
         {board.thumbMediaId ? (
           <img src={thumbUrl(board.thumbMediaId)} alt={board.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
@@ -105,7 +108,7 @@ function BoardCard({ board }: { board: BoardWithStats }) {
         <div className="absolute right-2 top-2 rounded-md bg-black/60 px-[7px] py-0.5 text-[10px] font-semibold tracking-[0.4px] text-zinc-200 backdrop-blur">
           {board.itemCount} ITEMS
         </div>
-      </div>
+      </Link>
       <div className="mt-2 flex items-center gap-1.5">
         {renaming ? (
           <input
@@ -126,18 +129,20 @@ function BoardCard({ board }: { board: BoardWithStats }) {
         )}
         <button
           title="Rename board"
+          aria-label={`Rename ${board.name}`}
           onClick={() => {
             setName(board.name);
             setRenaming(true);
           }}
-          className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 opacity-0 hover:bg-white/10 hover:text-zinc-200 group-hover:opacity-100"
+          className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 opacity-0 hover:bg-white/10 hover:text-zinc-200 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
         >
           <Pencil size={12} />
         </button>
         <button
           title="Delete board"
+          aria-label={`Delete ${board.name}`}
           onClick={() => setConfirmDelete(true)}
-          className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 opacity-0 hover:bg-rose-500/20 hover:text-rose-400 group-hover:opacity-100"
+          className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 opacity-0 hover:bg-rose-500/20 hover:text-rose-400 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
         >
           <Trash2 size={12} />
         </button>

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ConfigError, DEFAULT_CONFIG, REPO_ROOT, loadConfig, parseMemory } from '@sakuya/shared/config';
+import { ConfigError, DEFAULT_CONFIG, REPO_ROOT, loadConfig, parseMemory, writeAuthConfig } from '@sakuya/shared/config';
 
 /**
  * loadConfig takes its environment as an argument and SAKUYA_CONFIG points it at a throwaway file,
@@ -78,6 +78,29 @@ describe('loading', () => {
     const { env } = scratch({ 'sakuya.config.json': '{ "server": { "port": 3777, } }' });
     expect(() => loadConfig({ env })).toThrow(ConfigError);
     expect(() => loadConfig({ env })).toThrow('sakuya.config.json');
+  });
+
+  test('a login left off warns when a password is set or the network can reach the server', () => {
+    const { warnings } = loadConfig(withFile({ server: { host: '0.0.0.0' }, auth: { secret: 'pw' } }));
+    expect(warnings.some((w) => w.includes('auth.secret is set'))).toBe(true);
+    expect(warnings.some((w) => w.includes('anyone on your network'))).toBe(true);
+    expect(loadConfig(withFile({})).warnings).toEqual([]);
+  });
+
+  test.skipIf(process.platform === 'win32')('only its owner can read the file, and a link stays a link', () => {
+    const { dir, env } = scratch();
+    const file = path.join(dir, 'sakuya.config.json');
+    loadConfig({ env, create: true });
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+
+    const real = path.join(dir, 'real.json');
+    fs.renameSync(file, real);
+    fs.chmodSync(real, 0o644);
+    fs.symlinkSync(real, file);
+    writeAuthConfig(file, { enabled: true, secret: 'pw' });
+    expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
+    expect(fs.statSync(real).mode & 0o777).toBe(0o600);
+    expect(loadConfig({ env }).config.auth).toEqual({ enabled: true, secret: 'pw' });
   });
 
   test('unknown keys warn instead of failing', () => {

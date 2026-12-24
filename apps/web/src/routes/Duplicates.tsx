@@ -7,6 +7,8 @@ import { api, mediaThumbUrl } from '../lib/api';
 import { formatBytes } from '../lib/format';
 import { TRASH_DAYS, movedToTrashMessage } from '../lib/trash';
 import { toast } from '../components/Toast';
+import { LoadError } from '../components/LoadError';
+import { mediaRemoved } from '../lib/mediaCache';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
 export function Duplicates() {
@@ -16,7 +18,7 @@ export function Duplicates() {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [showConfirm, setShowConfirm] = useState(false);
 
-  const { data, isFetching, refetch } = useQuery({ queryKey: ['duplicates'], queryFn: api.duplicates });
+  const { data, error, isFetching, refetch } = useQuery({ queryKey: ['duplicates'], queryFn: api.duplicates });
   const { data: library } = useQuery({
     queryKey: ['libraries', libraryId],
     queryFn: () => api.library(libraryId!),
@@ -25,14 +27,14 @@ export function Duplicates() {
 
   const deleteMutation = useMutation({
     mutationFn: (ids: number[]) => api.deleteMediaBatch(ids),
-    onSuccess: async (res) => {
+    onSuccess: async (res, ids) => {
       toast(movedToTrashMessage(res.deleted, res.failed));
       setSelected(new Set());
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      queryClient.invalidateQueries({ queryKey: ['media'] });
-      queryClient.invalidateQueries({ queryKey: ['system'] });
-      queryClient.invalidateQueries({ queryKey: ['trash'] });
-      await refetch();
+      const failed = new Set(res.failed.map((f) => f.id));
+      mediaRemoved(
+        queryClient,
+        ids.filter((id) => !failed.has(id)),
+      );
     },
   });
 
@@ -87,12 +89,13 @@ export function Duplicates() {
       </div>
       <div className="mb-5 text-[13px] text-zinc-500">
         {!scanned
-          ? 'Looking for files with identical content…'
+          ? !error && 'Looking for files with identical content…'
           : groups.length > 0
             ? `${groups.length} group${groups.length === 1 ? '' : 's'} · ${files} files · ${formatBytes(wasted)} wasted`
             : 'No duplicate files found.'}
       </div>
 
+      {error && !data && <LoadError error={error} onRetry={refetch} />}
       {scanned && groups.length > 0 && (
         <>
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3 rounded-panel border border-line bg-surface p-3 glass:bg-white/[0.03]">

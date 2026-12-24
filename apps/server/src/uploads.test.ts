@@ -5,7 +5,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { useTestConfig } from './testConfig';
 
-const PORT = 38990;
+const PORT = 18990;
 useTestConfig('uploads', { port: PORT });
 
 const { db, schema } = await import('./db');

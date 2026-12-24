@@ -64,7 +64,6 @@ function Downloader() {
     placeholderData: keepPreviousData,
   });
   const lockedLibrary = folderPath.trim() ? (resolved?.library ?? null) : null;
-  const lockedLibraryName = lockedLibrary?.name ?? null;
   // Only a lookup of the current path may pick the library: placeholder data is the previous path's.
   useEffect(() => {
     if (lockedLibrary && !isPlaceholderData) setLibraryId(lockedLibrary.id);
@@ -108,35 +107,41 @@ function Downloader() {
   });
 
   const concurrencyMutation = usePatchSettings();
+  const concurrency = settings?.downloader_concurrency ?? '2';
 
   const urlCount = urls.length;
   const canSubmit = urlCount > 0 && !!folderPath.trim() && libraryId !== '';
 
   return (
     <div className="fade-in mx-auto max-w-[1000px] px-4 sm:px-8 pb-16 pt-7">
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <div>
           <div className="text-[22px] font-bold">Downloader</div>
           <div className="mt-0.5 text-[13px] text-zinc-500">Batch-download media from URLs with gallery-dl.</div>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-[12px] text-zinc-500">Concurrency</span>
+        <label className="flex items-center gap-2" title="How many downloads run at once, 1 to 8">
+          <span className="text-[12px] text-zinc-500">Parallel downloads</span>
           <input
+            // The field starts over when the setting arrives or changes elsewhere.
+            key={concurrency}
             type="number"
             min={1}
             max={8}
-            defaultValue={Number(settings?.downloader_concurrency ?? 2)}
+            disabled={!settings}
+            defaultValue={concurrency}
+            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
             onBlur={(e) => {
-              const v = Math.min(8, Math.max(1, Number(e.target.value) || 2));
-              concurrencyMutation.mutate({ downloader_concurrency: String(v) });
+              const next = String(Math.min(8, Math.max(1, Math.round(Number(e.target.value)) || Number(concurrency))));
+              e.target.value = next;
+              if (next !== concurrency) concurrencyMutation.mutate({ downloader_concurrency: next });
             }}
             className="w-16 rounded-field border border-line bg-zinc-900 px-2 py-1.5 text-[13px] text-zinc-100 outline-none"
           />
-        </div>
+        </label>
       </div>
 
       {status && !status.installed && (
-        <div className="mb-5 flex items-center justify-between rounded-xl border border-amber-900/50 bg-amber-950/20 px-4 py-3">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-900/50 bg-amber-950/20 px-4 py-3">
           <div>
             <div className="text-[13px] font-semibold text-amber-400">gallery-dl isn't installed</div>
             <div className="text-[12px] text-amber-600/80">
@@ -177,6 +182,7 @@ function Downloader() {
           value={urlsText}
           onChange={(e) => setUrlsText(e.target.value)}
           placeholder="One URL per line…"
+          aria-label="URLs to download, one per line"
           rows={4}
           className="mb-3 w-full resize-y rounded-field border border-line bg-zinc-900 px-3 py-2 font-mono text-[12.5px] text-zinc-100 outline-none placeholder:text-zinc-600"
         />
@@ -184,15 +190,17 @@ function Downloader() {
           <div>
             <div className="mb-1 text-[11px] font-semibold text-zinc-500">Library</div>
             <select
+              aria-label="Library"
               value={libraryId}
-              disabled={lockedLibraryName !== null}
               onChange={(e) => {
                 const id = e.target.value ? Number(e.target.value) : '';
                 setLibraryId(id);
-                const lib = libraries?.find((l) => l.id === id);
-                if (lib?.folders[0]) setFolderPath(lib.folders[0].path);
+                // A folder of another library can't come along; a new one typed by hand can.
+                if (!folderPath.trim() || lockedLibrary) {
+                  setFolderPath(libraries?.find((l) => l.id === id)?.folders[0]?.path ?? '');
+                }
               }}
-              className="w-full rounded-field border border-line bg-zinc-900 px-2.5 py-[7px] text-[13px] text-zinc-100 outline-none disabled:opacity-60"
+              className="w-full rounded-field border border-line bg-zinc-900 px-2.5 py-[7px] text-[13px] text-zinc-100 outline-none"
             >
               <option value="">Select a library…</option>
               {(libraries ?? []).map((lib) => (
@@ -201,12 +209,6 @@ function Downloader() {
                 </option>
               ))}
             </select>
-            {lockedLibraryName && (
-              <div className="mt-1 text-[11px] text-zinc-500">
-                Already part of <span className="font-semibold text-zinc-300">{lockedLibraryName}</span> — use a
-                different folder to pick another library.
-              </div>
-            )}
           </div>
           <div>
             <div className="mb-1 text-[11px] font-semibold text-zinc-500">Destination folder</div>
@@ -214,8 +216,15 @@ function Downloader() {
               value={folderPath}
               onChange={(e) => setFolderPath(e.target.value)}
               placeholder="/absolute/path/to/folder"
+              aria-label="Destination folder"
               className="w-full rounded-field border border-line bg-zinc-900 px-2.5 py-[7px] font-mono text-[12.5px] text-zinc-100 outline-none placeholder:text-zinc-600"
             />
+            {lockedLibrary && (
+              <div className="mt-1 text-[11px] text-zinc-500">
+                Part of <span className="font-semibold text-zinc-300">{lockedLibrary.name}</span>, so downloads go to that
+                library.
+              </div>
+            )}
           </div>
         </div>
         <div className="mb-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -223,9 +232,10 @@ function Downloader() {
             <div className="mb-1 text-[11px] font-semibold text-zinc-500">Cookie file (optional)</div>
             <div className="flex gap-2">
               <select
+                aria-label="Cookie file"
                 value={cookieFileId}
                 onChange={(e) => setCookieFileId(e.target.value ? Number(e.target.value) : '')}
-                className="flex-1 rounded-field border border-line bg-zinc-900 px-2.5 py-[7px] text-[13px] text-zinc-100 outline-none"
+                className="min-w-0 flex-1 rounded-field border border-line bg-zinc-900 px-2.5 py-[7px] text-[13px] text-zinc-100 outline-none"
               >
                 <option value="">None</option>
                 {(cookies ?? []).map((c) => (
@@ -268,6 +278,7 @@ function Downloader() {
               value={extraArgs}
               onChange={(e) => setExtraArgs(e.target.value)}
               placeholder="e.g. --range 1-20 --write-metadata"
+              aria-label="Custom gallery-dl args"
               className="w-full rounded-field border border-line bg-zinc-900 px-2.5 py-[7px] font-mono text-[12.5px] text-zinc-100 outline-none placeholder:text-zinc-600"
             />
           </div>
@@ -343,15 +354,23 @@ function ItemRow({ item }: { item: DownloadItem }) {
 
   return (
     <div className="rounded-lg border border-line bg-zinc-900">
-      <div className="flex items-center gap-2.5 px-3 py-2">
-        <button onClick={() => setExpanded((v) => !v)} className="cursor-pointer text-zinc-500 hover:text-zinc-300">
+      <div className="flex items-center gap-2.5 px-3 py-2 max-sm:flex-wrap">
+        <button
+          title={expanded ? 'Hide log' : 'Show log'}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+          className="cursor-pointer text-zinc-500 hover:text-zinc-300">
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </button>
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[12.5px] text-zinc-200">{item.url}</div>
-          {item.errorMessage && <div className="truncate text-[11px] text-red-500">{item.errorMessage}</div>}
+        <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-40px)]">
+          <div className="truncate text-[12.5px] text-zinc-200" title={item.url}>
+            {item.url}
+          </div>
+          {item.errorMessage && (
+            <div className="text-[11px] text-red-500 [overflow-wrap:anywhere]">{item.errorMessage}</div>
+          )}
         </div>
-        <div className="shrink-0 text-[11.5px] text-zinc-500">
+        <div className="shrink-0 max-sm:ml-6 text-[11.5px] text-zinc-500">
           {item.filesDownloaded} file{item.filesDownloaded === 1 ? '' : 's'}
         </div>
         <span
@@ -427,12 +446,12 @@ function RemoveItemModal({
   onCancel: () => void;
 }) {
   return (
-    <Modal onClose={onCancel} className="w-full max-w-[380px] rounded-xl border border-line bg-surface p-5">
+    <Modal label="Remove download" onClose={onCancel} className="w-full max-w-[380px] rounded-xl border border-line bg-surface p-5">
       <div className="mb-2 text-[15px] font-bold">Remove download</div>
       <div className="mb-4 text-[12.5px] leading-relaxed text-zinc-400">
-        Remove this item from the queue. You can keep the files already downloaded, or delete them from disk.
+        Remove this item from the queue. The files already downloaded can stay, or go to the Trash.
       </div>
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <button
           onClick={onCancel}
           className="cursor-pointer rounded-btn border border-line px-3.5 py-1.5 text-[12.5px] font-semibold text-zinc-300 hover:text-zinc-100"
@@ -449,7 +468,7 @@ function RemoveItemModal({
           onClick={onDelete}
           className="cursor-pointer rounded-btn bg-rose-600 px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-rose-500"
         >
-          Delete files
+          Move files to Trash
         </button>
       </div>
     </Modal>

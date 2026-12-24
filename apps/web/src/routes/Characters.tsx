@@ -6,7 +6,7 @@ import { tagLabel, tagLabelText, type CharacterModelStatus, type CharacterSummar
 import { api } from '../lib/api';
 import { characterLabelText, characterTag } from '../lib/characters';
 import { useJobs } from '../hooks/useJobs';
-import { settingHref } from './settings/registry';
+import { settingLink } from '../lib/settingLinks';
 import { ProgressBar } from './settings/JobHistory';
 import { TagName } from '../components/TagName';
 import { toast, toastError } from '../components/Toast';
@@ -226,7 +226,7 @@ function StatusPanel({ status, job, empty }: { status: CharacterModelStatus | un
     return (
       <Notice
         action={
-          <Link to={settingHref('character-detection')} className={actionClass}>
+          <Link to={settingLink('character-detection')} className={actionClass}>
             Open settings
           </Link>
         }
@@ -261,7 +261,7 @@ function StatusPanel({ status, job, empty }: { status: CharacterModelStatus | un
         </div>
         <div className="text-[12.5px] text-zinc-500">
           A person detector and CCIP, about 195 MB, run on this machine.{' '}
-          <Link to={settingHref('character-models')} className={linkClass}>
+          <Link to={settingLink('character-models')} className={linkClass}>
             Model settings
           </Link>
         </div>

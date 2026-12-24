@@ -1,41 +1,105 @@
 import { describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { migrateDataDir } from './lib/storage';
+import { useTestConfig } from './testConfig';
 
-function makeDataDir(dbBytes = 'db'): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sakuya-storage-'));
-  fs.writeFileSync(path.join(dir, 'tbge.db'), dbBytes);
-  fs.mkdirSync(path.join(dir, 'thumbnails'));
+// Importing the database gives a data dir with today's schema to copy.
+const root = useTestConfig('storage');
+const { sqlite } = await import('./db');
+const { migrateDataDir, relocateMovedUploads } = await import('./lib/storage');
+
+let count = 0;
+/** A data dir with one upload, a library cover inside it and a file from a folder elsewhere. */
+function makeDataDir(): string {
+  const dir = path.join(root, `data-${count++}`);
+  for (const sub of ['thumbnails', 'uploads']) fs.mkdirSync(path.join(dir, sub), { recursive: true });
   fs.writeFileSync(path.join(dir, 'thumbnails', 'a.webp'), 'thumb');
+  fs.writeFileSync(path.join(dir, 'uploads', 'x.png'), 'upload');
+  sqlite.query('VACUUM INTO ?').run(path.join(dir, 'tbge.db'));
+  const db = new Database(path.join(dir, 'tbge.db'));
+  db.query(`INSERT INTO libraries (id, name, created_at, custom_image_path) VALUES (1, 'l', 0, ?)`).run(
+    path.join(dir, 'covers', '1.webp'),
+  );
+  const media = db.query(
+    `INSERT INTO media (library_id, source, path, filename, type, created_at) VALUES (1, ?, ?, 'f', 'image', 0)`,
+  );
+  media.run('upload', path.join(dir, 'uploads', 'x.png'));
+  media.run('folder', '/elsewhere/uploads/y.png');
+  db.close();
   return dir;
 }
 
+function pathsIn(dir: string) {
+  const db = new Database(path.join(dir, 'tbge.db'));
+  const media = (db.query('SELECT path FROM media ORDER BY id').all() as { path: string }[]).map((r) => r.path);
+  const { cover } = db.query('SELECT custom_image_path AS cover FROM libraries').get() as { cover: string };
+  db.close();
+  return { media, cover };
+}
+
 describe('migrateDataDir', () => {
-  test('copies every file and removes the source', () => {
+  test('moves every file and points the stored paths at the new place', () => {
     const from = makeDataDir();
-    const to = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sakuya-target-')), '.sakuya');
+    const to = path.join(root, 'moved', '.sakuya');
 
     migrateDataDir(from, to);
 
-    expect(fs.readFileSync(path.join(to, 'tbge.db'), 'utf8')).toBe('db');
     expect(fs.readFileSync(path.join(to, 'thumbnails', 'a.webp'), 'utf8')).toBe('thumb');
+    expect(pathsIn(to)).toEqual({
+      media: [path.join(to, 'uploads', 'x.png'), '/elsewhere/uploads/y.png'],
+      cover: path.join(to, 'covers', '1.webp'),
+    });
     expect(fs.existsSync(from)).toBe(false);
+    expect(fs.existsSync(`${to}.partial`)).toBe(false);
   });
 
-  test('refuses a target that already holds a database, leaving the source alone', () => {
+  test('moves into a folder that already exists without a database', () => {
     const from = makeDataDir();
-    const to = makeDataDir('other');
+    const to = path.join(root, 'existing');
+    fs.mkdirSync(path.join(to, 'thumbnails'), { recursive: true });
+    migrateDataDir(from, to);
+    expect(fs.existsSync(path.join(to, 'tbge.db'))).toBe(true);
+    expect(fs.existsSync(path.join(to, 'uploads', 'x.png'))).toBe(true);
+  });
 
+  test('refuses a target that already holds a database, leaving both alone', () => {
+    const [from, to] = [makeDataDir(), makeDataDir()];
     expect(() => migrateDataDir(from, to)).toThrow(/already holds/);
-    expect(fs.readFileSync(path.join(from, 'tbge.db'), 'utf8')).toBe('db');
-    expect(fs.readFileSync(path.join(to, 'tbge.db'), 'utf8')).toBe('other');
+    expect(pathsIn(from).media[0]).toBe(path.join(from, 'uploads', 'x.png'));
+    expect(pathsIn(to).media[0]).toBe(path.join(to, 'uploads', 'x.png'));
   });
 
   test('refuses a no-op move onto itself', () => {
     const from = makeDataDir();
     expect(() => migrateDataDir(from, path.join(from, '.'))).toThrow(/same folder/);
     expect(fs.existsSync(path.join(from, 'tbge.db'))).toBe(true);
+  });
+});
+
+test('a path another row already has is left alone instead of failing the start', () => {
+  const from = makeDataDir();
+  const to = path.join(root, 'moved-and-attached');
+  fs.renameSync(from, to);
+  const db = new Database(path.join(to, 'tbge.db'));
+  db.query(
+    `INSERT INTO media (library_id, source, path, filename, type, created_at) VALUES (1, 'folder', ?, 'f', 'image', 0)`,
+  ).run(path.join(to, 'uploads', 'x.png'));
+  relocateMovedUploads(db, to);
+  db.close();
+  expect(pathsIn(to).media).toContain(path.join(from, 'uploads', 'x.png'));
+  expect(pathsIn(to).cover).toBe(path.join(to, 'covers', '1.webp'));
+});
+
+test('a data dir moved earlier without its paths is repaired when it is opened', () => {
+  const from = makeDataDir();
+  const to = path.join(root, 'moved-by-hand');
+  fs.renameSync(from, to);
+  const db = new Database(path.join(to, 'tbge.db'));
+  relocateMovedUploads(db, to);
+  db.close();
+  expect(pathsIn(to)).toEqual({
+    media: [path.join(to, 'uploads', 'x.png'), '/elsewhere/uploads/y.png'],
+    cover: path.join(to, 'covers', '1.webp'),
   });
 });

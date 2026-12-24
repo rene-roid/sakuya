@@ -140,3 +140,25 @@ test('a video a later scan finds while a transcode of its library waits in the q
   dispatchAfterScan(lib.id);
   expect(await transcoded()).toEqual([true, true]);
 });
+
+test('a video with an odd size is transcoded, and one that cannot be is not tried after every scan', async () => {
+  const { runTranscodeJob } = await import('./services/transcoder');
+  const { enqueueJob } = await import('./services/jobQueue');
+  const source = path.join(dataDir, 'odd.mkv');
+  await run(FFMPEG_PATH, [
+    '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=1:size=65x63:rate=10', '-pix_fmt', 'yuv444p', source,
+  ]);
+  const add = (file: string) =>
+    db
+      .insert(schema.media)
+      .values({ libraryId: 1, source: 'folder', path: file, filename: path.basename(file), type: 'video', createdAt: 1 })
+      .returning()
+      .get().id;
+  const broken = path.join(dataDir, 'broken.mkv');
+  fs.writeFileSync(broken, 'not a video');
+  const [odd, bad] = [add(source), add(broken)];
+  await waitForJob(enqueueJob('transcode', 'odd', (job) => runTranscodeJob(job, [odd, bad])).id);
+  expect(fs.existsSync(transcodePathFor(odd))).toBe(true);
+  const row = (id: number) => db.select().from(schema.media).where(eq(schema.media.id, id)).get()!;
+  expect(row(bad).transcodedAt).not.toBeNull();
+});

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Job } from '@sakuya/shared';
 import { useJobs } from '../../hooks/useJobs';
+import { timeAgo } from '../../lib/format';
 
 const STATUS_COLOR: Record<string, string> = {
   running: 'text-amber-500',
@@ -36,13 +37,28 @@ export function JobHistory() {
       {shown.map((job) => (
         <div key={job.id} className="border-t border-line px-3.5 py-2.5 first:border-t-0">
           <div className="mb-1.5 flex items-center justify-between gap-3">
-            <div className="truncate text-[13px] font-semibold">{job.label}</div>
+            <div className="min-w-0 flex-1 truncate text-[13px] font-semibold" title={job.label}>
+              {job.label}
+            </div>
+            <span
+              className="flex-none text-[11px] text-zinc-500"
+              title={new Date(job.updatedAt).toLocaleString()}
+            >
+              {timeAgo(job.updatedAt)}
+            </span>
             <span className={`flex-none text-[10.5px] font-bold uppercase tracking-[0.3px] ${STATUS_COLOR[job.status]}`}>
               {job.status}
             </span>
           </div>
           <ProgressBar job={job} className="mb-1.5" />
-          <div className="truncate font-mono text-[11px] text-zinc-500">{job.log}</div>
+          {/* Why it failed is worth reading whole. */}
+          <div
+            className={`font-mono text-[11px] text-zinc-500 ${
+              job.status === 'error' ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'truncate'
+            }`}
+          >
+            {job.log}
+          </div>
         </div>
       ))}
       {jobs.length > COLLAPSED_COUNT && (

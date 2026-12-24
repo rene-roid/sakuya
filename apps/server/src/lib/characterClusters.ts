@@ -41,8 +41,15 @@ export interface ClusterResult {
  * Existing characters never merge here: an edge that would join two different characters is
  * skipped, and because edges are taken closest first, a detection between two characters lands
  * in the nearer one. Merging characters is a person's call (mergeCharacters).
+ *
+ * Yields between new detections: each is compared with every stored one, and 25 of them against
+ * 30,000 held the server for over half a second at a time.
  */
-export function clusterIncrementally(nodes: ClusterNode[], newIds: Set<number>, params: ClusterParams): ClusterResult {
+export async function clusterIncrementally(
+  nodes: ClusterNode[],
+  newIds: Set<number>,
+  params: ClusterParams,
+): Promise<ClusterResult> {
   const parent = nodes.map((_, i) => i);
   const label: (number | null)[] = nodes.map((n) => n.characterId);
   const size = nodes.map(() => 1);
@@ -96,6 +103,7 @@ export function clusterIncrementally(nodes: ClusterNode[], newIds: Set<number>, 
       const limit = nodes[j].characterId === null ? params.eps : params.assignThreshold;
       if (d <= limit) edges.push({ a: i, b: j, d });
     }
+    await Bun.sleep(0);
   }
   edges.sort((x, y) => x.d - y.d);
   checkMeans = params.mergeLimit < 1;

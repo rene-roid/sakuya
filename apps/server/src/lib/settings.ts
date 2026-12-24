@@ -66,10 +66,13 @@ export function aiTaggingEnabled(): boolean {
   return getSetting('ai_tagging_enabled') === '1';
 }
 
+/** Percent. Below it the tagger keeps nearly its whole vocabulary: at 0, one image got 8,116 tags. */
+export const MIN_THRESHOLD = 5;
+
 function thresholdSetting(key: string): number {
   const raw = getSetting(key);
   const pct = raw.trim() === '' ? NaN : Number(raw);
-  return (Number.isFinite(pct) ? Math.min(Math.max(pct, 0), 100) : Number(DEFAULTS[key])) / 100;
+  return (Number.isFinite(pct) ? Math.min(Math.max(pct, MIN_THRESHOLD), 100) : Number(DEFAULTS[key])) / 100;
 }
 
 export interface TagThresholds {

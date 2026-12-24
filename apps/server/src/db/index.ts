@@ -1,6 +1,8 @@
+import path from 'node:path';
 import { Database } from 'bun:sqlite';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
-import { DB_PATH } from '../lib/config';
+import { DATA_DIR, DB_PATH } from '../lib/config';
+import { relocateMovedUploads } from '../lib/storage';
 import * as schema from './schema';
 import { phashBands, PHASH_BAND_COUNT } from '../lib/phashBands';
 
@@ -14,6 +16,22 @@ sqlite.exec('PRAGMA synchronous = NORMAL;');
 // A scan or tag job writing on the same connection can briefly hold the write lock; wait for it
 // rather than failing a request with SQLITE_BUSY.
 sqlite.exec('PRAGMA busy_timeout = 5000;');
+
+/**
+ * What free-text search sees of a media row's location: the path from the library folder's own name
+ * down, or just the name for an upload. The folders above say nothing about the picture, and with them
+ * a search for your user name, or for "sakuya", matched everything.
+ */
+export function searchPathSql(row: string): string {
+  const sep = path.sep;
+  // rtrim with every character but the separator leaves the parent folder, separator included.
+  const parent = `length(rtrim(f.path, replace(f.path, '${sep}', '')))`;
+  return `(CASE WHEN ${row}.source = 'upload' THEN ${row}.filename ELSE COALESCE(
+    (SELECT substr(${row}.path, ${parent} + 1) FROM folders f
+     WHERE f.library_id = ${row}.library_id AND substr(${row}.path, 1, length(f.path) + 1) = f.path || '${sep}'
+     ORDER BY length(f.path) LIMIT 1),
+    ${row}.path) || ' ' || ${row}.filename END)`;
+}
 
 const isFreshDb = !sqlite.query(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'libraries'`).get();
 
@@ -302,21 +320,22 @@ CREATE TABLE IF NOT EXISTS media_feedback (
 -- LIKE '%term%' scans; see buildMediaFilter in routes/media.ts.
 --
 -- rowid is media.id, which is what lets the triggers below address a row directly and what the
--- search subquery selects. The path column holds the full path plus the filename, so searching
--- a folder name keeps working.
+-- search subquery selects. The path column holds searchPathSql(), so searching a folder name works.
 CREATE VIRTUAL TABLE IF NOT EXISTS media_fts USING fts5(path, tags);
 
 -- Triggers rather than application writes: media rows are inserted and renamed from several
 -- places (scanner, uploads, downloader, bulk rename), and an index that only some of those
--- paths maintain is worse than no index at all.
-CREATE TRIGGER IF NOT EXISTS media_fts_ai AFTER INSERT ON media BEGIN
-  INSERT INTO media_fts(rowid, path, tags) VALUES (NEW.id, NEW.path || ' ' || NEW.filename, '');
+-- paths maintain is worse than no index at all. Dropped first where what they write has changed.
+DROP TRIGGER IF EXISTS media_fts_ai;
+DROP TRIGGER IF EXISTS media_fts_au;
+CREATE TRIGGER media_fts_ai AFTER INSERT ON media BEGIN
+  INSERT INTO media_fts(rowid, path, tags) VALUES (NEW.id, ${searchPathSql('NEW')}, '');
 END;
 CREATE TRIGGER IF NOT EXISTS media_fts_ad AFTER DELETE ON media BEGIN
   DELETE FROM media_fts WHERE rowid = OLD.id;
 END;
-CREATE TRIGGER IF NOT EXISTS media_fts_au AFTER UPDATE OF path, filename ON media BEGIN
-  UPDATE media_fts SET path = NEW.path || ' ' || NEW.filename WHERE rowid = NEW.id;
+CREATE TRIGGER media_fts_au AFTER UPDATE OF path, filename ON media BEGIN
+  UPDATE media_fts SET path = ${searchPathSql('NEW')} WHERE rowid = NEW.id;
 END;
 -- A tag change rewrites that media's whole tag string; there is no cheaper incremental form,
 -- and the row count touched is one.
@@ -375,6 +394,8 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 48, sql: 'ALTER TABLE media ADD COLUMN sprite_at INTEGER' },
   // When the thumbnail was written: its version in the URL, so browsers can keep it until it changes.
   { version: 49, sql: 'ALTER TABLE media ADD COLUMN thumb_at INTEGER' },
+  // The search index held full paths; emptied here, it is rebuilt with searchPathSql() below.
+  { version: 50, sql: 'DROP TABLE media_fts; CREATE VIRTUAL TABLE media_fts USING fts5(path, tags)' },
 ];
 const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 const ADD_COLUMN = /^ALTER TABLE (\w+) ADD COLUMN (\w+)/i;
@@ -442,7 +463,7 @@ const pendingIndex = (
 ).c;
 if (pendingIndex > 0) {
   sqlite.exec(`INSERT INTO media_fts(rowid, path, tags)
-               SELECT m.id, m.path || ' ' || m.filename,
+               SELECT m.id, ${searchPathSql('m')},
                       COALESCE(
                         (SELECT group_concat(t.name, ' ') FROM media_tags mt JOIN tags t ON t.id = mt.tag_id
                          WHERE mt.media_id = m.id),
@@ -452,16 +473,23 @@ if (pendingIndex > 0) {
   console.log(`[sakuya] built search index for ${pendingIndex} media rows`);
 }
 
-// Jobs interrupted by a server restart can never finish — mark them as errored.
-sqlite.exec(
-  `UPDATE jobs SET status = 'error', log = log || ' (interrupted by restart)' WHERE status IN ('queued', 'running')`,
-);
-// Their folders would otherwise show "scanning" until the next scan of that library.
-sqlite.exec(`UPDATE folders SET status = 'error' WHERE status = 'scanning'`);
+relocateMovedUploads(sqlite, DATA_DIR);
 
-// Download items interrupted by a server restart lose their tracked process — mark running as queued
-// (gallery-dl resumes safely on re-run) and clear stale pids.
-sqlite.exec(`UPDATE download_items SET status = 'queued', pid = NULL WHERE status IN ('running', 'queued')`);
+/**
+ * Settle what the previous server process left unfinished. Called once this one holds the port, not at
+ * import: a second copy started by accident would otherwise mark the running one's jobs as failed.
+ */
+export function resetInterrupted(): void {
+  // Jobs interrupted by a server restart can never finish — mark them as errored.
+  sqlite.exec(
+    `UPDATE jobs SET status = 'error', log = log || ' (interrupted by restart)' WHERE status IN ('queued', 'running')`,
+  );
+  // Their folders would otherwise show "scanning" until the next scan of that library.
+  sqlite.exec(`UPDATE folders SET status = 'error' WHERE status = 'scanning'`);
+  // Download items interrupted by a server restart lose their tracked process — mark running as queued
+  // (gallery-dl resumes safely on re-run) and clear stale pids.
+  sqlite.exec(`UPDATE download_items SET status = 'queued', pid = NULL WHERE status IN ('running', 'queued')`);
+}
 
 export const db = drizzle(sqlite, { schema });
 export { schema };

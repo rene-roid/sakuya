@@ -31,12 +31,20 @@ function broadcast(id: number) {
   if (row) jobEvents.emit('job', row);
 }
 
+/**
+ * Never throws: progress is written from timers and promise tails, where an exception (a full disk)
+ * would take the whole server down with it.
+ */
 function patchJob(id: number, patch: Partial<typeof schema.jobs.$inferInsert>) {
-  db.update(schema.jobs)
-    .set({ ...patch, updatedAt: Date.now() })
-    .where(eq(schema.jobs.id, id))
-    .run();
-  broadcast(id);
+  try {
+    db.update(schema.jobs)
+      .set({ ...patch, updatedAt: Date.now() })
+      .where(eq(schema.jobs.id, id))
+      .run();
+    broadcast(id);
+  } catch (err) {
+    console.error(`[job ${id}] could not record its state:`, err);
+  }
 }
 
 function pump() {

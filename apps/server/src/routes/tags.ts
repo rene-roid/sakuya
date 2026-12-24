@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { sqlite } from '../db';
 import { wrap } from '../lib/http';
+import { likeContains } from '../lib/sql';
 import { refreshUsageCounts, tagLinksVersion } from '../services/tagger';
 import { enqueueJob } from '../services/jobQueue';
 import { chunkIds } from '../lib/mediaByIds';
@@ -24,14 +25,6 @@ import {
 } from '@sakuya/shared';
 
 export const tagsRouter = Router();
-
-/**
- * LIKE pattern matching `q` as a literal substring. Unescaped, `_` is a single-character wildcard,
- * and it appears in most tag names: searching "long_h" also matched "longXh…".
- */
-function likeContains(q: string): string {
-  return `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
-}
 
 /**
  * Per-library tag counts, ordered as autocomplete shows them, keyed by the tag-links version they
@@ -148,7 +141,9 @@ tagsRouter.patch(
       const clash = sqlite
         .query(
           `SELECT name, display_name AS displayName FROM tags
-           WHERE id != ? AND (display_name = ? COLLATE NOCASE OR name = ?) LIMIT 1`,
+           WHERE id != ?1 AND (display_name = ?2 COLLATE NOCASE OR name = ?3)
+             -- An old name merged into this tag is free for it to show.
+             AND id NOT IN (SELECT from_tag_id FROM tag_siblings WHERE to_tag_id = ?1) LIMIT 1`,
         )
         .get(tag.id, displayName, normalizeTagName(displayName)) as { name: string; displayName: string | null } | null;
       if (clash) {

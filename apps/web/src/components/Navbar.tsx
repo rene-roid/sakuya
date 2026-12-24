@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { NavLink, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, Download, Home, Images, LayoutGrid, Lock, Settings, Sparkles, UsersRound } from 'lucide-react';
 import { useJobs } from '../hooks/useJobs';
 import { useAuth } from '../hooks/useAuth';
+import { useFilters } from '../hooks/useFilters';
 import { useScanAllLibraries } from '../hooks/useScanAllLibraries';
+import { useScrollRestoration } from '../hooks/useScrollRestoration';
 import { useSettings } from '../hooks/useSettings';
 import { TagSearchInput } from './TagSearchInput';
 import { api } from '../lib/api';
@@ -65,7 +67,7 @@ function JobsButton() {
 
   return (
     <div ref={rootRef} className="relative">
-      <button title="Jobs" onClick={() => setOpen((v) => !v)} className={iconButton(open)}>
+      <button title="Jobs" aria-label="Jobs" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={iconButton(open)}>
         <Activity size={16} />
         {activeJobs.length > 0 && (
           <span className="absolute right-1 top-1 h-[7px] w-[7px] rounded-full bg-accent glass:right-[5px] glass:top-[5px] glass:ring-2 glass:ring-zinc-950" />
@@ -175,10 +177,10 @@ function MobileDock({ items }: { items: typeof NAV_ITEMS }) {
 export function Navbar() {
   const navigate = useNavigate();
   const location = useLocation();
-  const navigationType = useNavigationType();
   const barRef = useRef<HTMLDivElement>(null);
-  const lastPathname = useRef(location.pathname);
-  const [searchTags, setSearchTags] = useState<string[]>([]);
+  // On Explore the box adds to the page's own tag filters, which the page lists, and leaves the rest alone.
+  const [filters, filterActions] = useFilters();
+  const exploring = location.pathname === '/explore';
   const [describing, setDescribing] = useState(false);
   const settings = useSettings();
   const describeEnabled = settings?.semantic_search_enabled === '1';
@@ -227,21 +229,7 @@ export function Navbar() {
     };
   }, []);
 
-  // Opening another page starts it at the top with the bars showing. Without this the window kept
-  // the previous page's scroll offset, so a dock tap could land halfway down a feed with the top
-  // bar still slid away. Back and forward are left where the browser puts them, and query-only
-  // changes (filters) don't count as a new page.
-  useEffect(() => {
-    if (location.pathname === lastPathname.current) return;
-    lastPathname.current = location.pathname;
-    if (navigationType === 'POP') return;
-    window.scrollTo(0, 0);
-    document.documentElement.removeAttribute('data-nav-hidden');
-  }, [location.pathname, navigationType]);
-
-  const goToExplore = (tags: string[]) => {
-    navigate(tags.length ? `/explore?tags=${tags.map(encodeURIComponent).join(',')}` : '/explore');
-  };
+  useScrollRestoration();
 
   return (
     <>
@@ -249,12 +237,12 @@ export function Navbar() {
         ref={barRef}
         className="sticky top-0 z-40 flex flex-wrap items-center transition-transform duration-300 max-md:nav-hidden:-translate-y-full gap-x-2 gap-y-2 border-b border-line bg-zinc-950/75 px-4 py-2 backdrop-blur-xl md:h-[60px] md:flex-nowrap md:gap-x-4 md:px-5 md:py-0 glass:border-white/[0.06] glass:bg-[#0b0b0e]/70 glass:backdrop-blur-2xl"
       >
-        <div className="flex shrink-0 cursor-pointer items-center gap-2" onClick={() => navigate('/')}>
-          <img src="/icon-128.png" alt="Sakuya" className="h-7 w-7" />
+        <Link to="/" aria-label="Sakuya, dashboard" className="flex shrink-0 items-center gap-2">
+          <img src="/icon-128.png" alt="" className="h-7 w-7" />
           <div className="text-[15px] font-bold tracking-tight md:hidden lg:block glass:font-display glass:font-semibold">
             Sakuya<span className="text-accent glass:hidden">.</span>
           </div>
-        </div>
+        </Link>
         <nav className="hidden items-center gap-1 md:flex glass:gap-0.5">
           {items.map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} className={({ isActive }) => navPill(isActive)} title={label}>
@@ -265,25 +253,23 @@ export function Navbar() {
         </nav>
         <div className="order-last w-full md:order-none md:ml-2 md:w-auto md:min-w-0 md:max-w-[420px] md:flex-1 glass:md:ml-auto glass:md:max-w-[380px]">
           <TagSearchInput
-            tags={searchTags}
-            onAddTag={(tag) => {
-              const next = [...searchTags, tag];
-              setSearchTags(next);
-              goToExplore(next);
-            }}
-            onRemoveTag={(tag) => {
-              const next = searchTags.filter((t) => t !== tag);
-              setSearchTags(next);
-              goToExplore(next);
-            }}
-            onFreeText={(q) => navigate(`/explore?q=${encodeURIComponent(q)}`)}
+            tags={exploring ? filters.tags : []}
+            showChips={false}
+            onAddTag={(tag) =>
+              exploring ? filterActions.addTag(tag) : navigate(`/explore?tags=${encodeURIComponent(tag)}`)
+            }
+            onRemoveTag={filterActions.removeTag}
+            onFreeText={(q) => (exploring ? filterActions.addQ(q) : navigate(`/explore?q=${encodeURIComponent(q)}`))}
             placeholder="Search tags, filenames, folders..."
             describe={
               describeEnabled
                 ? {
                     active: describing,
                     onToggle: () => setDescribing((on) => !on),
-                    onSubmit: (text) => navigate(`/explore?describe=${encodeURIComponent(text)}`),
+                    onSubmit: (text) =>
+                      exploring
+                        ? filterActions.setDescribe(text)
+                        : navigate(`/explore?describe=${encodeURIComponent(text)}`),
                   }
                 : undefined
             }

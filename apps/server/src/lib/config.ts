@@ -4,7 +4,7 @@ import os from 'node:os';
 import { loadConfig } from '@sakuya/shared/config';
 import { detectCgroupMemoryLimit, detectCpuQuota, effectiveCpus, resolveLimits, type LimitsReport } from './limits';
 import { currentJobMemoryLimit } from './windowsJob';
-import type { TaggerModel } from '@sakuya/shared';
+import type { StorageInfo, TaggerModel } from '@sakuya/shared';
 import pkg from '../../../../package.json' with { type: 'json' };
 
 const serverRoot = path.resolve(import.meta.dir, '..', '..');
@@ -22,8 +22,12 @@ export const IN_DOCKER = loaded.docker;
 export const HOME_DATA_DIR = path.join(os.homedir(), '.sakuya');
 export const LOCAL_DATA_DIR = path.join(serverRoot, 'data');
 
-/** server.dataDir is set (or Docker pinned it), so the in-app move is disabled. */
-export const DATA_DIR_PINNED = CONFIG.server.dataDir !== null;
+/**
+ * What fixes the data dir in place, so the in-app move is disabled: server.dataDir (Docker sets it), or
+ * the desktop app, whose own folder is read-only or replaced by the next update.
+ */
+export const DATA_DIR_PINNED: StorageInfo['locked'] =
+  CONFIG.server.dataDir !== null ? 'config' : process.env.SAKUYA_DESKTOP === '1' ? 'desktop' : false;
 
 /**
  * Unless server.dataDir pins it, where the data lives is not a stored setting — it can't be, since

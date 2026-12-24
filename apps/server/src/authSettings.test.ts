@@ -4,9 +4,9 @@ import path from 'node:path';
 import { useTestConfig } from './testConfig';
 
 const FIRST = 'first password';
-const dataDir = useTestConfig('auth-settings', { port: 38782, auth: { enabled: true, secret: FIRST } });
+const dataDir = useTestConfig('auth-settings', { port: 18782, auth: { enabled: true, secret: FIRST } });
 const CONFIG_PATH = path.join(dataDir, 'sakuya.config.json');
-const BASE = 'http://localhost:38782';
+const BASE = 'http://localhost:18782';
 
 const { CONFIG } = await import('./lib/config');
 const { reloadAuthFromFile } = await import('./lib/authConfig');
@@ -24,7 +24,6 @@ async function login(secret: string): Promise<string> {
   return res.headers.get('set-cookie')!.split(';')[0];
 }
 
-// The login limiter counts successful logins too, so the tests share one session where they can.
 let cookie = '';
 
 const post = (route: string, cookie: string, body: unknown) =>
@@ -64,11 +63,23 @@ describe('changing the password from Settings', () => {
     const file = readFile();
     expect(file.auth).toEqual({ enabled: true, secret: 'second password' });
     // The rest of the file is left alone.
-    expect(file.server.port).toBe(38782);
+    expect(file.server.port).toBe(18782);
 
     expect((await fetch(`${BASE}/api/media`, { headers: { cookie: newCookie } })).status).toBe(200);
     expect((await fetch(`${BASE}/api/media`, { headers: { cookie: oldCookie } })).status).toBe(401);
     cookie = newCookie;
+  });
+
+  test('login cannot be turned off while an old AUTH_ENABLED would stop the next start', async () => {
+    process.env.AUTH_ENABLED = 'true';
+    try {
+      const res = await post('/api/auth/disable', cookie, { current: 'second password' });
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { error: string }).error).toContain('AUTH_ENABLED');
+      expect(CONFIG.auth.enabled).toBe(true);
+    } finally {
+      delete process.env.AUTH_ENABLED;
+    }
   });
 
   test('turning login off needs the current password and clears it from the file', async () => {
@@ -105,9 +116,16 @@ describe('editing the config file by hand', () => {
     reloadAuthFromFile();
     expect(CONFIG.auth.secret).toBe('edited by hand');
 
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify({ server: { dataDir, port: 38782 }, auth: { enabled: true, secret: '' } }));
+    fs.writeFileSync(CONFIG_PATH, JSON.stringify({ server: { dataDir, port: 18782 }, auth: { enabled: true, secret: '' } }));
     reloadAuthFromFile();
     expect(CONFIG.auth).toEqual({ enabled: true, secret: 'edited by hand' });
+  });
+
+  test('a config file that goes missing does not turn login off', () => {
+    fs.renameSync(CONFIG_PATH, `${CONFIG_PATH}.away`);
+    reloadAuthFromFile();
+    expect(CONFIG.auth).toEqual({ enabled: true, secret: 'edited by hand' });
+    fs.renameSync(`${CONFIG_PATH}.away`, CONFIG_PATH);
   });
 
   test('the change is picked up by the file watcher on its own', async () => {

@@ -6,14 +6,14 @@ import { desc } from 'drizzle-orm';
 import type { BackupsPayload, Job, JobSchedulesPayload } from '@sakuya/shared';
 import { useTestConfig, waitForJob } from './testConfig';
 
-const PORT = 38947; // P01
+const PORT = 18947; // P01
 const dataDir = useTestConfig('backup', { port: PORT });
 const BASE = `http://localhost:${PORT}`;
 const backupsDir = path.join(dataDir, 'backups');
 
 const { db, schema } = await import('./db');
 await import('./index');
-const { checkBackupSchedule } = await import('./services/jobScheduler');
+const { checkSchedule } = await import('./services/jobScheduler');
 
 const lib = db.insert(schema.libraries).values({ name: 'backup', createdAt: Date.now() }).returning().get();
 db.insert(schema.media)
@@ -116,17 +116,17 @@ describe('database backups', () => {
     const newest = (await list()).backups[0].createdAt;
     const HOUR = 3_600_000;
     // As if the server had restarted an hour after the last backup: not due yet.
-    expect(checkBackupSchedule(newest + HOUR)).toBe(false);
-    expect(checkBackupSchedule(newest + 24 * HOUR)).toBe(true);
+    expect(checkSchedule('backup', null, newest + HOUR)).toBe(false);
+    expect(checkSchedule('backup', null, newest + 24 * HOUR)).toBe(true);
     // The attempt counts, so the next check inside the same interval does not start another.
-    expect(checkBackupSchedule(newest + 25 * HOUR)).toBe(false);
+    expect(checkSchedule('backup', null, newest + 25 * HOUR)).toBe(false);
 
     const res = await fetch(
       `${BASE}/api/job-schedules`,
       json('PATCH', { jobType: 'backup', libraryId: null, mode: 'off', intervalMinutes: 0 }),
     );
     expect(res.status).toBe(200);
-    expect(checkBackupSchedule(newest + 100 * HOUR)).toBe(false);
+    expect(checkSchedule('backup', null, newest + 100 * HOUR)).toBe(false);
   });
 
   test('run-now starts a backup job by name', async () => {

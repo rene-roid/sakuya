@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   X,
   RotateCw,
@@ -19,13 +19,16 @@ import {
 import type { Board, Media, MediaTag, TagCategory } from '@sakuya/shared';
 import { api, fileUrl, mediaThumbUrl } from '../lib/api';
 import { CATEGORIES, categoryLabel, formatBytes, formatDuration, timeAgo } from '../lib/format';
-import { patchCachedMedia, refetchMediaLists, removeCachedMedia } from '../lib/mediaCache';
+import { mediaRemoved, patchCachedMedia, refetchMediaLists } from '../lib/mediaCache';
+import { copyText } from '../lib/clipboard';
 import { TRASH_DAYS } from '../lib/trash';
 import { toast, toastError } from './Toast';
 import { useDebounce } from '../hooks/useDebounce';
 import { useSettings } from '../hooks/useSettings';
 import { HeartButton } from './HeartButton';
 import { ConfirmDialog } from './ConfirmDialog';
+import { MenuItem, MenuLabel, MenuPanel } from './Menu';
+import { useModalDialog } from './Modal';
 import { TagName, TagRenameInput } from './TagName';
 import { TagRelationDialog, type TagRelationKind } from './TagRelationDialog';
 import { CharacterBoxes, CharacterBoxesButton, useCharacterBoxesToggle } from './characters/CharacterOverlay';
@@ -107,6 +110,7 @@ const SETTLE_MS = 150;
 export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }: MediaViewerProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const location = useLocation();
   const [tagInput, setTagInput] = useState('');
   const [addCategory, setAddCategory] = useState<TagCategory>('general');
   const [relation, setRelation] = useState<{ tag: MediaTag; kind: TagRelationKind } | null>(null);
@@ -127,6 +131,9 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
   const [renameValue, setRenameValue] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const lastSavedProgress = useRef(0);
+  // How far each video got in this viewer. The rows it was given may not be a cached list, and then
+  // stepping back to one would resume from where it was before.
+  const progressById = useRef(new Map<number, number>());
   const completedRef = useRef(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -221,7 +228,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
   useEffect(() => {
     if (!item) return;
     completedRef.current = false;
-    lastSavedProgress.current = item.viewProgress ?? 0;
+    lastSavedProgress.current = progressById.current.get(item.id) ?? item.viewProgress ?? 0;
     lastPlayedTime.current = 0;
     pendingWatchedSeconds.current = 0;
     const mediaId = item.id;
@@ -294,6 +301,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
           .catch(() => {});
         pendingWatchedSeconds.current = 0;
       }
+      progressById.current.set(mediaId, lastSavedProgress.current);
       // Reopening resumes from the cached list row, which still holds the progress it was fetched with.
       patchCachedMedia(queryClient, mediaId, { viewProgress: lastSavedProgress.current });
       video.pause();
@@ -313,6 +321,16 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
     onClose();
   }, [saveProgress, queryClient, onClose]);
 
+  const dialogRef = useModalDialog(handleClose);
+  // Opening a dialog focuses its first button, here the heart, and then Space would like the item.
+  useLayoutEffect(() => dialogRef.current?.focus(), [dialogRef]);
+
+  // A link in here, or going back, can lead to the same page with other contents behind the viewer.
+  const openedAt = useRef(location.key);
+  useEffect(() => {
+    if (location.key !== openedAt.current) handleClose();
+  }, [location.key, handleClose]);
+
   const step = useCallback(
     (dir: number) => {
       if (!items.length) return;
@@ -329,21 +347,30 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
   );
 
   useEffect(() => {
+    // A dialog opened from the viewer handles its own keys.
+    const covered = () => !!dialogRef.current?.querySelector('dialog[open]');
+    // The browser closes the dialog on Escape by itself, also when it was meant for a field in it.
+    const keepOpen = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !covered()) e.preventDefault();
+    };
     const onKey = (e: KeyboardEvent) => {
+      if (covered()) return;
       const target = e.target as HTMLElement | null;
       // Alt+Arrow is browser history; keys typed into a field (Escape included) are the field's.
       if (e.altKey || e.metaKey || e.ctrlKey || target?.closest('input, textarea, [contenteditable]')) return;
       // On the board picker the arrows choose a board, and the step would leave it pointed at the next item.
       const inSelect = target?.tagName === 'SELECT';
-      if (e.key === 'Escape') {
-        if (showDeleteConfirm) setShowDeleteConfirm(false);
-        else handleClose();
-      } else if (!inSelect && e.key === 'ArrowRight') step(1);
+      if (e.key === 'Escape') handleClose();
+      else if (!inSelect && e.key === 'ArrowRight') step(1);
       else if (!inSelect && e.key === 'ArrowLeft') step(-1);
     };
+    window.addEventListener('keydown', keepOpen, true);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [handleClose, step, showDeleteConfirm]);
+    return () => {
+      window.removeEventListener('keydown', keepOpen, true);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [handleClose, step, dialogRef]);
 
   const onLoadedMetadata = useCallback(
     (e: React.SyntheticEvent<HTMLVideoElement>) => {
@@ -356,7 +383,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
         }
       }
       if (!resumeEnabled || !item) return;
-      const p = item.viewProgress;
+      const p = progressById.current.get(item.id) ?? item.viewProgress;
       if (p > 0.01 && p < 0.98 && video.duration) {
         video.currentTime = p * video.duration;
         lastPlayedTime.current = video.currentTime;
@@ -397,9 +424,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
     // The id is passed in: an arrow key can move on to the next item before the reply.
     mutationFn: (id: number) => api.deleteMedia(id),
     onSuccess: (_reply, id) => {
-      removeCachedMedia(queryClient, id);
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      queryClient.invalidateQueries({ queryKey: ['trash'] });
+      mediaRemoved(queryClient, id);
       toast('Moved to Trash');
       onClose();
     },
@@ -422,13 +447,23 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
   if (!item) return null;
 
   const hasSimilar = (similar?.duplicates.length ?? 0) > 0 || (similar?.similar.length ?? 0) > 0;
-  // detail may reflect a rename that hasn't propagated back into the parent's items list yet.
-  const displayName = detail?.id === item.id ? detail.filename : item.filename;
-  const displayPath = detail?.id === item.id ? detail.path : item.path;
+  // The parent's list can be older than the details: a rename, a view or a like it hasn't heard of.
+  const shown = detail?.id === item.id ? detail : item;
   const isGif = isGifName(item.filename);
 
   return (
-    <div className="fade-in fixed inset-0 z-[80] flex flex-col overflow-y-auto bg-zinc-950/92 backdrop-blur sm:flex-row sm:overflow-hidden">
+    <dialog
+      ref={dialogRef}
+      tabIndex={-1}
+      aria-label={shown.filename}
+      // Escape is handled above; what is left is Android's back gesture.
+      onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        handleClose();
+      }}
+      className="fade-in m-0 h-full max-h-none w-full max-w-none flex-col overflow-y-auto bg-zinc-950/92 text-inherit outline-none backdrop-blur backdrop:bg-transparent open:flex sm:flex-row sm:overflow-hidden"
+    >
       <div
         ref={paneRef}
         className="relative flex min-h-[65vh] min-w-0 flex-1 items-center justify-center p-2 sm:min-h-0 sm:p-10"
@@ -437,9 +472,11 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
           {item.type === 'image' && (
             <CharacterBoxesButton mediaId={item.id} on={showCharacters} onToggle={toggleCharacters} />
           )}
-          <HeartButton mediaId={item.id} liked={detail?.liked ?? item.liked} size="lg" />
+          <HeartButton mediaId={item.id} liked={shown.liked} size="lg" />
           <button
             className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg bg-white/5 text-zinc-100 hover:bg-white/10"
+            title="Close (Esc)"
+            aria-label="Close"
             onClick={handleClose}
           >
             <X size={20} />
@@ -447,12 +484,16 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
         </div>
         <button
           className="absolute left-4 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-white/5 text-zinc-100 hover:bg-white/10"
+          title="Previous (←)"
+          aria-label="Previous"
           onClick={() => step(-1)}
         >
           <ChevronLeft size={24} />
         </button>
         <button
           className="absolute right-4 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-white/5 text-zinc-100 hover:bg-white/10"
+          title="Next (→)"
+          aria-label="Next"
           onClick={() => step(1)}
         >
           <ChevronRight size={24} />
@@ -478,7 +519,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
             key={item.id}
             ref={imgRef}
             src={fileUrl(item.id)}
-            alt={displayName}
+            alt={shown.filename}
             // The thumbnail, already loaded by the grid, stands in until the original is there. With the
             // thumbnail cache off it is the original again, so there is nothing to gain.
             style={
@@ -517,6 +558,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
             <input
               autoFocus
               value={renameValue}
+              aria-label="File name"
               disabled={renameMutation.isPending}
               onChange={(e) => setRenameValue(e.target.value)}
               onKeyDown={(e) => {
@@ -527,14 +569,14 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
               className="min-w-0 flex-1 rounded-md border border-line-strong bg-zinc-900 px-1.5 py-0.5 text-base font-bold text-zinc-100 outline-none focus:border-accent"
             />
           ) : (
-            <span className="min-w-0 flex-1 truncate break-all text-base font-bold" title={displayName}>
-              {displayName}
+            <span className="min-w-0 flex-1 truncate break-all text-base font-bold" title={shown.filename}>
+              {shown.filename}
             </span>
           )}
           <button
             className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 hover:bg-white/10 hover:text-zinc-200"
             onClick={() => {
-              setRenameValue(displayName);
+              setRenameValue(shown.filename);
               setRenaming(true);
             }}
             title="Rename file"
@@ -554,15 +596,12 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
           <div className="flex justify-between gap-3 text-[12.5px]">
             <span className="flex-none text-zinc-500">Path</span>
             <span className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate text-right font-mono text-[11.5px] text-zinc-300" title={displayPath}>
-                {displayPath}
+              <span className="truncate text-right font-mono text-[11.5px] text-zinc-300" title={shown.path}>
+                {shown.path}
               </span>
               <button
                 className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 hover:bg-white/10 hover:text-zinc-200"
-                onClick={() => {
-                  navigator.clipboard.writeText(displayPath);
-                  toast('Path copied');
-                }}
+                onClick={() => copyText(shown.path).then(() => toast('Path copied'), toastError)}
                 title="Copy path"
               >
                 <Copy size={13} />
@@ -577,16 +616,16 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
             </span>
           </div>
           {detail?.id === item.id && detail.sourceUrl && <SourceRow url={detail.sourceUrl} />}
-          <MetaRow label="Size" value={formatBytes(item.sizeBytes)} />
-          <MetaRow label="Dimensions" value={item.width && item.height ? `${item.width}×${item.height}` : '—'} />
+          <MetaRow label="Size" value={formatBytes(shown.sizeBytes)} />
+          <MetaRow label="Dimensions" value={shown.width && shown.height ? `${shown.width}×${shown.height}` : '—'} />
           <MetaRow
             label="Type"
             value={item.type === 'video' ? `Video · ${formatDuration(item.durationSeconds) ?? ''}` : 'Image'}
           />
           <MetaRow label="Added" value={timeAgo(item.createdAt)} />
-          <MetaRow label="Views" value={`${item.viewCount} · last ${timeAgo(item.lastViewedAt)}`} />
-          {item.type === 'video' && item.watchedSeconds > 0 && (
-            <MetaRow label="Watched" value={formatDuration(item.watchedSeconds) ?? '—'} />
+          <MetaRow label="Views" value={`${shown.viewCount} · last ${timeAgo(shown.lastViewedAt)}`} />
+          {item.type === 'video' && shown.watchedSeconds > 0 && (
+            <MetaRow label="Watched" value={formatDuration(shown.watchedSeconds) ?? '—'} />
           )}
         </div>
         <div className="mb-2 flex items-center gap-3">
@@ -639,15 +678,17 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
         {detail && detail.tags.length === 0 && <div className="mb-3 text-[11.5px] text-zinc-600">No tags yet</div>}
         <div className="mb-1.5 flex flex-wrap gap-1">
           {CATEGORIES.map((c) => (
-            <div
+            <button
+              type="button"
               key={c}
+              aria-pressed={addCategory === c}
               onClick={() => setAddCategory(c)}
               className={`cursor-pointer rounded-md px-2 py-1 text-[11px] font-semibold capitalize ${
                 addCategory === c ? 'bg-accent text-white' : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'
               }`}
             >
               {categoryLabel(c)}
-            </div>
+            </button>
           ))}
         </div>
         <input
@@ -670,12 +711,12 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
           title="Move this file to Trash?"
           danger
           confirmLabel="Move to Trash"
-          body={`"${displayName}" moves to the Trash with its tags, like and boards. You can restore it from Settings › Storage for ${TRASH_DAYS} days.`}
+          body={`"${shown.filename}" moves to the Trash with its tags, like and boards. You can restore it from Settings › Storage for ${TRASH_DAYS} days.`}
           onCancel={() => setShowDeleteConfirm(false)}
           onConfirm={() => deleteMutation.mutate(item.id)}
         />
       )}
-    </div>
+    </dialog>
   );
 }
 
@@ -747,8 +788,6 @@ function BoardsSection({ mediaId, boards }: { mediaId: number; boards: Board[] }
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
           onKeyDown={(e) => {
-            // The viewer's window-level Escape handler would otherwise close the whole viewer.
-            e.stopPropagation();
             if (e.key === 'Enter' && newName.trim()) createMutation.mutate(newName.trim());
             else if (e.key === 'Escape') setCreating(false);
           }}
@@ -821,6 +860,8 @@ function SourceRow({ url }: { url: string }) {
   );
 }
 
+const TAG_MENU_WIDTH = 190;
+
 function TagPill({
   tag,
   onOpen,
@@ -834,8 +875,12 @@ function TagPill({
   onSetCategory: (category: TagCategory) => void;
   onRelation: (kind: TagRelationKind) => void;
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menu, setMenu] = useState<'left' | 'right' | null>(null);
   const [renaming, setRenaming] = useState(false);
+  const fromMenu = (run: () => void) => () => {
+    setMenu(null);
+    run();
+  };
   if (renaming) {
     return (
       <div className={`flex items-center rounded-full text-xs ${categoryClasses(tag.category)}`}>
@@ -855,12 +900,19 @@ function TagPill({
         tag.source === 'implied' ? 'outline-1 -outline-offset-1 outline-dashed outline-white/30' : ''
       }`}
     >
-      <span className="flex min-w-0 cursor-pointer hover:underline" onClick={onOpen}>
+      <button type="button" className="flex min-w-0 cursor-pointer hover:underline" onClick={onOpen}>
         <TagName tag={tag} />
-      </span>
+      </button>
       <button
         className="flex h-[15px] w-[15px] flex-none cursor-pointer items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
-        onClick={() => setMenuOpen((v) => !v)}
+        onClick={(e) => {
+          // Grows towards the side of the panel that has room for it.
+          const pill = e.currentTarget.parentElement!;
+          const right = pill.getBoundingClientRect().right - pill.parentElement!.getBoundingClientRect().left;
+          setMenu(menu ? null : right > TAG_MENU_WIDTH ? 'right' : 'left');
+        }}
+        aria-expanded={!!menu}
+        aria-label={`Options for ${tag.name}`}
         title="Rename, merge or change category"
       >
         <ChevronDown size={11} />
@@ -868,52 +920,26 @@ function TagPill({
       <button
         className="flex h-[15px] w-[15px] flex-none cursor-pointer items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
         onClick={onRemove}
+        aria-label={`Remove ${tag.name}`}
+        title="Remove tag"
       >
         <X size={11} />
       </button>
-      {menuOpen && (
-        <div className="absolute left-0 top-[26px] z-20 flex flex-col overflow-hidden rounded-lg border border-line-strong bg-zinc-900 shadow-xl">
-          <div
-            className="flex cursor-pointer items-center gap-1.5 border-b border-line px-3 py-1.5 text-[11.5px] text-zinc-200 hover:bg-zinc-800"
-            onClick={() => {
-              setMenuOpen(false);
-              setRenaming(true);
-            }}
-          >
-            <Pencil size={11} />
-            Rename…
-          </div>
-          {(
-            [
-              ['merge', 'Merge into…', <Merge key="merge" size={11} />],
-              ['imply', 'Implies…', <ArrowRight key="imply" size={11} />],
-            ] as const
-          ).map(([kind, label, icon], i) => (
-            <div
-              key={kind}
-              className={`flex cursor-pointer items-center gap-1.5 px-3 py-1.5 text-[11.5px] text-zinc-200 hover:bg-zinc-800 ${i === 1 ? 'border-b border-line' : ''}`}
-              onClick={() => {
-                setMenuOpen(false);
-                onRelation(kind);
-              }}
-            >
-              {icon}
-              {label}
-            </div>
-          ))}
+      {menu && (
+        <MenuPanel align={menu} width={TAG_MENU_WIDTH} onClose={() => setMenu(null)}>
+          <MenuItem icon={<Pencil size={13} />} label="Rename…" onClick={fromMenu(() => setRenaming(true))} />
+          <MenuItem icon={<Merge size={13} />} label="Merge into…" onClick={fromMenu(() => onRelation('merge'))} />
+          <MenuItem icon={<ArrowRight size={13} />} label="Implies…" onClick={fromMenu(() => onRelation('imply'))} />
+          <MenuLabel>Category</MenuLabel>
           {CATEGORIES.map((c) => (
-            <div
+            <MenuItem
               key={c}
-              className="cursor-pointer px-3 py-1.5 text-[11.5px] capitalize text-zinc-200 hover:bg-zinc-800"
-              onClick={() => {
-                setMenuOpen(false);
-                onSetCategory(c);
-              }}
-            >
-              {categoryLabel(c)}
-            </div>
+              label={<span className="capitalize">{categoryLabel(c)}</span>}
+              active={tag.category === c}
+              onClick={fromMenu(() => onSetCategory(c))}
+            />
           ))}
-        </div>
+        </MenuPanel>
       )}
     </div>
   );
@@ -972,16 +998,17 @@ function Section({
       <div className="mb-1 text-[10.5px] font-semibold text-zinc-500">{title}</div>
       <div className="flex gap-1.5 overflow-x-auto pb-1">
         {ordered.map((m) => (
-          <img
+          <button
+            type="button"
             key={m.id}
-            src={mediaThumbUrl(m)}
-            alt={m.filename}
             title={m.filename}
             onClick={() => onPick(m)}
-            className={`h-12 w-12 flex-none cursor-pointer rounded-md border object-cover hover:border-accent ${
+            className={`h-12 w-12 flex-none cursor-pointer overflow-hidden rounded-md border hover:border-accent ${
               m.id === previousId ? 'border-2 border-accent' : 'border border-line'
             }`}
-          />
+          >
+            <img src={mediaThumbUrl(m)} alt={m.filename} className="h-full w-full object-cover" />
+          </button>
         ))}
       </div>
     </div>

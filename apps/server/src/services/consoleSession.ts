@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { DOWNLOADER_DIR } from '../lib/config';
+import { track } from '../lib/run';
 import { parseShellArgs } from '../lib/shellArgs';
 import { detectGalleryDl } from './galleryDl';
 import type { ConsoleSessionStatus } from '@sakuya/shared';
@@ -60,12 +61,14 @@ export async function startConsoleSession(commandText: string): Promise<void> {
   const [cmd, cmdArgs]: [string, string[]] = usingPty
     ? ['script', ['-qc', [galleryDl.path, ...galleryDlArgs].map(quoteShellArg).join(' '), '/dev/null']]
     : [galleryDl.path, galleryDlArgs];
-  const proc = spawn(cmd, cmdArgs, {
-    cwd: DOWNLOADER_DIR,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    // Force unbuffered stdout so interactive prompts (e.g. 2FA codes) show up immediately.
-    env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' },
-  });
+  const proc = track(
+    spawn(cmd, cmdArgs, {
+      cwd: DOWNLOADER_DIR,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      // Force unbuffered stdout so interactive prompts (e.g. 2FA codes) show up immediately.
+      env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' },
+    }),
+  );
 
   child = proc;
   command = commandText;

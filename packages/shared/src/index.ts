@@ -552,8 +552,8 @@ export interface StorageInfo {
   home: string;
   local: string;
   usingHome: boolean;
-  /** SAKUYA_DATA_DIR is set (Docker), so the location can't be changed from the UI. */
-  locked: boolean;
+  /** Why the location can't be changed from the UI: server.dataDir sets it, or this is the desktop app. */
+  locked: false | 'config' | 'desktop';
 }
 
 export interface AuthStatus {
