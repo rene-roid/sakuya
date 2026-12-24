@@ -421,3 +421,27 @@ test('a copy of a file on an unmounted drive is a new file and leaves the row al
     ['copy.png', false],
   ]);
 });
+
+test('a playlist posing as a video does not make the server fetch what it points at', async () => {
+  const { id, dir } = emptyLibrary('playlist');
+  let hits = 0;
+  const elsewhere = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: () => {
+      hits++;
+      return new Response('x');
+    },
+  });
+  fs.writeFileSync(
+    path.join(dir, 'clip.mp4'),
+    `<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT10S"
+      profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period><AdaptationSet mimeType="video/mp4">
+      <Representation id="1" bandwidth="1000"><BaseURL>http://127.0.0.1:${elsewhere.port}/v.mp4</BaseURL>
+      <SegmentBase indexRange="0-100"><Initialization range="0-50"/></SegmentBase></Representation>
+      </AdaptationSet></Period></MPD>`,
+  );
+  await scan(id);
+  void elsewhere.stop(true);
+  expect(hits).toBe(0);
+}, 20_000);

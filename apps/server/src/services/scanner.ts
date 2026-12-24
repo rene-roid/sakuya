@@ -17,7 +17,7 @@ import { enqueueJob, eachWithProgress, FILE_WORKERS, type JobHandle } from './jo
 import { dispatchAfterScan } from './jobScheduler';
 import { tryConvertUgoiraZip } from './ugoira';
 import { phashColumns } from '../lib/phashBands';
-import { run, FFPROBE_PATH } from '../lib/run';
+import { run, FFPROBE_PATH, LOCAL_ONLY } from '../lib/run';
 import { sidecarFor, syncSidecar } from './sidecar';
 import { refreshUsageCounts } from './tagger';
 import { deviceOf, unmountedFolder } from './unmounted';
@@ -37,7 +37,7 @@ interface FfprobeOutput {
 }
 
 export async function probeVideo(filePath: string): Promise<ProbeResult> {
-  const json = await run(FFPROBE_PATH, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath]);
+  const json = await run(FFPROBE_PATH, [...LOCAL_ONLY, '-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath]);
   const data = JSON.parse(json) as FfprobeOutput;
   const streams = data.streams ?? [];
   const video = streams.find((s) => s.codec_type === 'video');

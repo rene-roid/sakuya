@@ -8,6 +8,21 @@ export const FFMPEG_PATH: string = (ffmpegStatic as unknown as string) ?? 'ffmpe
 // ffprobe-static has no build for Linux on ARM but names a path anyway; the system's own is used there.
 export const FFPROBE_PATH: string = fs.existsSync(ffprobeStatic.path) ? ffprobeStatic.path : 'ffprobe';
 
+/** Every container a picture or video plausibly comes in, whatever its name says. No playlists among them. */
+const CONTAINERS =
+  'mov,mp4,matroska,webm,avi,asf,mpegts,mpeg,mpegvideo,m4v,h264,hevc,av1,obu,ivf,vc1,flv,ogg,rm,nut,nsv,wtv,dv,mxf,' +
+  'gxf,mjpeg,mjpeg_2000,swf,yuv4mpegpipe,gif,apng,ico,image2,jpegxl_anim,' +
+  ['bmp', 'dds', 'dpx', 'exr', 'gif', 'hdr', 'j2k', 'jpeg', 'jpegls', 'jpegxl', 'pam', 'pbm', 'pcx', 'pgm', 'png', 'ppm', 'psd', 'qoi', 'sgi', 'sunrast', 'tiff', 'webp']
+    .map((format) => `${format}_pipe`)
+    .join(',');
+
+/**
+ * Goes in front of every file ffmpeg or ffprobe reads. A download can be a playlist under a video's name,
+ * and ffmpeg would open the addresses in it from inside your network. The protocol list alone doesn't
+ * stop it: the DASH reader ignores it.
+ */
+export const LOCAL_ONLY = ['-protocol_whitelist', 'file', '-format_whitelist', CONTAINERS];
+
 /** Comfortably more than the 300 characters reported on failure, small enough to never matter. */
 const STDERR_TAIL = 4_000;
 

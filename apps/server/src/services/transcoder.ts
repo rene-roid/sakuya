@@ -5,7 +5,7 @@ import { TRANSCODES_DIR, LIMITS } from '../lib/config';
 import { db, schema } from '../db';
 import { probeVideo } from './scanner';
 import { enqueueJob, eachWithProgress, type JobHandle } from './jobQueue';
-import { run, FFMPEG_PATH } from '../lib/run';
+import { run, FFMPEG_PATH, LOCAL_ONLY } from '../lib/run';
 
 const SAFE_CONTAINERS = new Set(['.mp4', '.webm', '.m4v']);
 const SAFE_VIDEO_CODECS = new Set(['h264', 'vp8', 'vp9', 'av1']);
@@ -49,6 +49,7 @@ async function transcodeVideo(sourcePath: string, mediaId: number): Promise<stri
     // to bound: a transcode is the longest-running job here and the only one that scales
     // itself across every core it can see.
     ...(LIMITS.ffmpegThreads ? ['-threads', String(LIMITS.ffmpegThreads)] : []),
+    ...LOCAL_ONLY,
     '-i', sourcePath,
     // H.264 in 4:2:0 needs even dimensions, and 8-bit 4:2:0 is the only form every browser plays.
     '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',

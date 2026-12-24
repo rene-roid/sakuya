@@ -5,7 +5,7 @@ import { THUMBS_DIR } from '../lib/config';
 import { db, sqlite, schema } from '../db';
 import { enqueueJob, eachWithProgress, FILE_WORKERS, type JobHandle } from './jobQueue';
 import { mediaRowsByIds, type MediaRow } from '../lib/mediaByIds';
-import { run, FFMPEG_PATH } from '../lib/run';
+import { run, FFMPEG_PATH, LOCAL_ONLY } from '../lib/run';
 import { computeDHash } from './perceptualHash';
 import { thumbnailCacheEnabled } from '../lib/settings';
 import { generateSprite } from './videoSprite';
@@ -23,6 +23,7 @@ async function ffmpegFrameToWebp(sourcePath: string, dest: string, seekSeconds: 
     // starving request handling / other services on the host.
     '-threads', '1',
     '-ss', seekSeconds.toFixed(2),
+    ...LOCAL_ONLY,
     '-i', sourcePath,
     '-frames:v', '1',
     '-vf', 'scale=512:-2',
