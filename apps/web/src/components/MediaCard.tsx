@@ -82,7 +82,7 @@ export const MediaCard = memo(function MediaCard({
       {...pressable((e) => onActivate(index, e))}
       aria-label={item.filename}
       aria-pressed={selectMode ? !!selected : undefined}
-      className="cursor-pointer select-none rounded-media outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      className="group/card cursor-pointer select-none rounded-media outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
       <div
         className={`group relative aspect-square w-full overflow-hidden rounded-media border bg-zinc-900 glass:bg-white/[0.03] glass:transition-colors ${
@@ -118,7 +118,7 @@ export const MediaCard = memo(function MediaCard({
             </div>
           </div>
         )}
-        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-2.5 pb-2 pt-6 opacity-0 transition-opacity group-hover:opacity-100">
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-2.5 pb-2 pt-6 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible/card:opacity-100">
           <div className="truncate text-xs font-bold text-white">{item.filename}</div>
           <div className="mt-0.5 text-[10.5px] text-zinc-300">
             {item.tagCount} tag{item.tagCount === 1 ? '' : 's'}
