@@ -3,21 +3,18 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { DownloadBatchWithItems, DownloadItem, DownloadLogLine } from '@sakuya/shared';
 import { useEventSource } from './useEventSource';
 
-interface DownloaderState {
-  batches: DownloadBatchWithItems[];
-  logs: Record<number, DownloadLogLine[]>;
-}
+/** Null until the server has sent the queue. */
+const BatchesContext = createContext<DownloadBatchWithItems[] | null>(null);
+/** Apart from the queue: gallery-dl writes a line per file, and each one would redraw every download. */
+const LogsContext = createContext<Record<number, DownloadLogLine[]>>({});
 
-const DownloaderContext = createContext<DownloaderState>({ batches: [], logs: {} });
-
-export function useDownloader() {
-  return useContext(DownloaderContext);
-}
+export const useDownloadBatches = () => useContext(BatchesContext);
+export const useDownloadLogs = () => useContext(LogsContext);
 
 const MAX_LOG_LINES = 500;
 
 export function DownloaderProvider({ children }: { children: ReactNode }) {
-  const [batches, setBatches] = useState<DownloadBatchWithItems[]>([]);
+  const [batches, setBatches] = useState<DownloadBatchWithItems[] | null>(null);
   const [logs, setLogs] = useState<Record<number, DownloadLogLine[]>>({});
   const queryClient = useQueryClient();
 
@@ -32,9 +29,9 @@ export function DownloaderProvider({ children }: { children: ReactNode }) {
     if (data.type === 'batch') {
       const batch: DownloadBatchWithItems = data.batch;
       setBatches((prev) =>
-        prev.some((b) => b.id === batch.id)
+        prev?.some((b) => b.id === batch.id)
           ? prev.map((b) => (b.id === batch.id ? batch : b))
-          : [batch, ...prev],
+          : [batch, ...(prev ?? [])],
       );
       return;
     }
@@ -42,7 +39,7 @@ export function DownloaderProvider({ children }: { children: ReactNode }) {
     if (data.type === 'item') {
       const item: DownloadItem = data.item;
       setBatches((prev) =>
-        prev.map((batch) =>
+        (prev ?? []).map((batch) =>
           batch.id === item.batchId
             ? {
                 ...batch,
@@ -68,7 +65,7 @@ export function DownloaderProvider({ children }: { children: ReactNode }) {
     if (data.type === 'removed') {
       const { id, batchId } = data as { id: number; batchId: number };
       setBatches((prev) =>
-        prev.map((batch) =>
+        (prev ?? []).map((batch) =>
           batch.id === batchId ? { ...batch, items: batch.items.filter((i) => i.id !== id) } : batch,
         ),
       );
@@ -80,5 +77,9 @@ export function DownloaderProvider({ children }: { children: ReactNode }) {
     }
   });
 
-  return <DownloaderContext.Provider value={{ batches, logs }}>{children}</DownloaderContext.Provider>;
+  return (
+    <BatchesContext.Provider value={batches}>
+      <LogsContext.Provider value={logs}>{children}</LogsContext.Provider>
+    </BatchesContext.Provider>
+  );
 }

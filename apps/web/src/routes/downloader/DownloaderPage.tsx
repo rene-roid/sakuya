@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Download, Pause, Play, RotateCcw, SkipForward, Trash2, Upload as UploadIcon, X } from 'lucide-react';
 import type { DownloadBatchWithItems, DownloadItem, DownloadItemStatus } from '@sakuya/shared';
@@ -9,7 +9,7 @@ import { Modal } from '../../components/Modal';
 import { useDebounce } from '../../hooks/useDebounce';
 import { usePatchSettings, useSettings } from '../../hooks/useSettings';
 import { useJobs } from '../../hooks/useJobs';
-import { DownloaderProvider, useDownloader } from '../../hooks/useDownloader';
+import { DownloaderProvider, useDownloadBatches, useDownloadLogs } from '../../hooks/useDownloader';
 import { DownloaderConsole } from './DownloaderConsole';
 
 const STATUS_COLOR: Record<DownloadItemStatus, string> = {
@@ -35,7 +35,7 @@ function Downloader() {
   const { data: cookies } = useQuery({ queryKey: ['downloader-cookies'], queryFn: api.listCookies });
   const settings = useSettings();
   const jobs = useJobs();
-  const { batches } = useDownloader();
+  const batches = useDownloadBatches();
   const queryClient = useQueryClient();
 
   const installJob = jobs.find(
@@ -298,9 +298,11 @@ function Downloader() {
       </div>
 
       <div className="mb-3 text-[13.5px] font-bold">Queue</div>
-      {batches.length === 0 && <div className="text-[12.5px] text-zinc-600">No downloads yet.</div>}
+      {!batches?.length && (
+        <div className="text-[12.5px] text-zinc-600">{batches ? 'No downloads yet.' : 'Loading the queue…'}</div>
+      )}
       <div className="flex flex-col gap-4">
-        {batches.map((batch) => (
+        {batches?.map((batch) => (
           <BatchCard key={batch.id} batch={batch} />
         ))}
       </div>
@@ -310,7 +312,7 @@ function Downloader() {
   );
 }
 
-function BatchCard({ batch }: { batch: DownloadBatchWithItems }) {
+const BatchCard = memo(function BatchCard({ batch }: { batch: DownloadBatchWithItems }) {
   if (batch.items.length === 0) return null;
   return (
     <div>
@@ -322,28 +324,12 @@ function BatchCard({ batch }: { batch: DownloadBatchWithItems }) {
       </div>
     </div>
   );
-}
+});
 
-function ItemRow({ item }: { item: DownloadItem }) {
+const ItemRow = memo(function ItemRow({ item }: { item: DownloadItem }) {
   const [expanded, setExpanded] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const { logs } = useDownloader();
   const queryClient = useQueryClient();
-
-  const { data: historyLogs } = useQuery({
-    queryKey: ['download-logs', item.id],
-    queryFn: () => api.downloadItemLogs(item.id),
-    enabled: expanded,
-    staleTime: Infinity,
-  });
-
-  const liveLogs = logs[item.id];
-  const merged = useMemo(() => {
-    const map = new Map<number, string>();
-    for (const l of historyLogs ?? []) map.set(l.id, l.line);
-    for (const l of liveLogs ?? []) map.set(l.id, l.line);
-    return [...map.entries()].sort((a, b) => a[0] - b[0]).map(([, line]) => line);
-  }, [historyLogs, liveLogs]);
 
   const remove = (deleteFiles: boolean) =>
     api.removeDownloadItem(item.id, deleteFiles).then((res) => {
@@ -353,7 +339,7 @@ function ItemRow({ item }: { item: DownloadItem }) {
     }, toastError);
 
   return (
-    <div className="rounded-lg border border-line bg-zinc-900">
+    <div className="rounded-lg border border-line bg-zinc-900 [contain-intrinsic-size:auto_42px] [content-visibility:auto]">
       <div className="flex items-center gap-2.5 px-3 py-2 max-sm:flex-wrap">
         <button
           title={expanded ? 'Hide log' : 'Show log'}
@@ -404,21 +390,40 @@ function ItemRow({ item }: { item: DownloadItem }) {
           </IconButton>
         </div>
       </div>
-      {expanded && (
-        <div className="max-h-[200px] overflow-y-auto border-t border-line bg-black/30 px-3 py-2 font-mono text-[11px] text-zinc-500">
-          {merged.length === 0 ? (
-            <div className="text-zinc-700">No log output yet.</div>
-          ) : (
-            merged.map((line, i) => <div key={i}>{line}</div>)
-          )}
-        </div>
-      )}
+      {expanded && <ItemLog itemId={item.id} />}
       {removing && (
         <RemoveItemModal
           onKeep={() => remove(false)}
           onDelete={() => remove(true)}
           onCancel={() => setRemoving(false)}
         />
+      )}
+    </div>
+  );
+});
+
+function ItemLog({ itemId }: { itemId: number }) {
+  const liveLogs = useDownloadLogs()[itemId];
+  const { data: historyLogs, error } = useQuery({
+    queryKey: ['download-logs', itemId],
+    queryFn: () => api.downloadItemLogs(itemId),
+    staleTime: Infinity,
+  });
+  const merged = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const l of historyLogs ?? []) map.set(l.id, l.line);
+    for (const l of liveLogs ?? []) map.set(l.id, l.line);
+    return [...map.entries()].sort((a, b) => a[0] - b[0]).map(([, line]) => line);
+  }, [historyLogs, liveLogs]);
+
+  return (
+    <div className="max-h-[200px] overflow-y-auto border-t border-line bg-black/30 px-3 py-2 font-mono text-[11px] text-zinc-500">
+      {merged.length === 0 ? (
+        <div className="text-zinc-700">
+          {error ? `The log could not be loaded: ${error.message}` : historyLogs ? 'No log output yet.' : 'Loading…'}
+        </div>
+      ) : (
+        merged.map((line, i) => <div key={i}>{line}</div>)
       )}
     </div>
   );
