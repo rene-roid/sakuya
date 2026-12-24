@@ -55,14 +55,26 @@ export function relocateMovedUploads(db: Database, dataDir: string): void {
   }
 }
 
+/** Move the log of a database that is no longer there out of SQLite's sight. Kept, in case it is wanted after all. */
+function setLogAside(dbFile: string): boolean {
+  if (!fs.existsSync(`${dbFile}-wal`)) return false;
+  fs.renameSync(`${dbFile}-wal`, `${dbFile}-wal.replaced`);
+  fs.rmSync(`${dbFile}-shm`, { force: true });
+  return true;
+}
+
 /**
  * Restoring a backup is copying it over the database. After a crash or a kill the log of the old
  * database is still next to it, and SQLite would write that into the backup: the changes come back, or
- * the file ends up corrupt. The header tells them apart, since the database in use is always in WAL
- * mode (2) and `VACUUM INTO` writes a backup that is not (1). Call before opening the database.
+ * the file ends up corrupt. Two things tell that log apart. A backup, written by `VACUUM INTO`, is not in
+ * WAL mode (1 in the header), and the database in use is (2) from its first checkpoint on. And the backup
+ * was put there after the last write to the log. Call before opening the database.
  */
-export function dropForeignLog(dbFile: string): void {
-  if (!fs.existsSync(`${dbFile}-wal`) || !fs.existsSync(dbFile)) return;
+export function dropForeignLog(dbPath: string): void {
+  if (!fs.existsSync(dbPath)) return;
+  const dbFile = fs.realpathSync(dbPath); // SQLite keeps the log next to the file a link points to
+  const log = fs.statSync(`${dbFile}-wal`, { throwIfNoEntry: false });
+  if (!log || fs.statSync(dbFile).ctimeMs < log.ctimeMs) return;
   const header = Buffer.alloc(20);
   const fd = fs.openSync(dbFile, 'r');
   try {
@@ -70,8 +82,16 @@ export function dropForeignLog(dbFile: string): void {
   } finally {
     fs.closeSync(fd);
   }
-  for (const suffix of ['-wal', '-shm']) fs.rmSync(dbFile + suffix, { force: true });
-  console.log('Found a restored backup, and dropped the unfinished changes of the database it replaced.');
+  try {
+    setLogAside(dbFile);
+  } catch (err) {
+    throw new Error(
+      `${dbFile} is a restored backup, but ${dbFile}-wal still holds changes of the database it replaced ` +
+        `and can't be moved away (${(err as Error).message}). Delete that file, then start again`,
+      { cause: err },
+    );
+  }
+  console.log(`Found a restored backup. The last changes of the database it replaced are now in ${dbFile}-wal.replaced`);
 }
 
 /** Move everything in `from` into `to` by renames, the database last. Both are on one filesystem. */
@@ -150,6 +170,7 @@ export function migrateDataDir(from: string, to: string): void {
   if (fs.existsSync(path.join(to, 'tbge.db'))) throw new Error(`${to} already holds a Sakuya database`);
 
   clearMoveLeftovers([from, to]);
+  setLogAside(path.join(to, 'tbge.db')); // the database it belonged to is not there: see above
   const [staging, aside] = [stagingFor(to), movedAside(from)];
   const inTheWay = [staging, aside, ...(fs.existsSync(to) ? [movedAside(to)] : [])].find((dir) => fs.existsSync(dir));
   if (inTheWay) throw new Error(`${inTheWay} already exists. Rename or delete it, then try again`);

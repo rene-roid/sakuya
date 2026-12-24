@@ -68,6 +68,16 @@ describe('migrateDataDir', () => {
     expect(fs.readdirSync(root).filter((name) => name.startsWith('existing'))).toEqual(['existing']);
   });
 
+  test("the log of a database that is no longer in the target is not taken for this one's", () => {
+    const from = makeDataDir();
+    const to = path.join(root, 'old-log');
+    fs.mkdirSync(to);
+    fs.writeFileSync(path.join(to, 'tbge.db-wal'), 'old');
+    migrateDataDir(from, to);
+    expect(fs.existsSync(path.join(to, 'tbge.db-wal'))).toBe(false);
+    expect(fs.readFileSync(path.join(to, 'tbge.db-wal.replaced'), 'utf8')).toBe('old');
+  });
+
   test('a target that already exists never stands there without the database', () => {
     // The home folder is the one the next start opens as soon as it exists, whatever is in it.
     const from = makeDataDir();
