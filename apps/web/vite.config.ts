@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import { marked } from 'marked';
 import react from '@vitejs/plugin-react';
@@ -12,6 +13,8 @@ import { unsupportedBunMessage } from '../../packages/shared/src/runtime';
 // Vite has no Bun version and passes.
 const tooOld = unsupportedBunMessage();
 if (tooOld) throw new Error(tooOld);
+
+const fromHere = (dir: string) => path.resolve(import.meta.dirname, dir);
 
 // Same sakuya.config.json as the server, so changing server.port or server.host there can't leave
 // the proxy pointing at the old address. Read-only: the server side creates the file.
@@ -52,6 +55,10 @@ export default defineConfig({
     // purpose when server.host is — so the two follow one setting.
     host: config.server.host,
     port: config.web.port,
+    // What run.sh serves the app with, so it answers to the whole network, and it knows nothing of the
+    // login. Left alone, Vite hands out any file of the repository: sakuya.config.json with the
+    // password in it, and apps/server/data with the database.
+    fs: { allow: ['src', 'node_modules', '../../packages/shared/src', '../../node_modules'].map(fromHere) },
     proxy: {
       '/api': {
         target: `http://${apiHost.includes(':') ? `[${apiHost}]` : apiHost}:${config.server.port}`,
