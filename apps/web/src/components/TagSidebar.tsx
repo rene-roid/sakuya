@@ -66,7 +66,7 @@ export function TagSidebar({
     queryFn: () => api.tags({ libraryId: filters.libraryId, category: 'character', limit: 7 }),
     staleTime: 30_000,
   });
-  const { data: generalTags } = useQuery({
+  const { data: generalTags, error: tagsError } = useQuery({
     queryKey: ['tags', 'sidebar', 'general', filters.libraryId],
     queryFn: () => api.tags({ libraryId: filters.libraryId, category: ['general', 'user'], limit: 100 }),
     staleTime: 30_000,
@@ -231,7 +231,9 @@ export function TagSidebar({
           ),
       )}
       {sections.every((section) => section.tags.length === 0) && (
-        <div className="px-2.5 py-1 text-[11.5px] text-zinc-600">No tags yet</div>
+        <div className="px-2.5 py-1 text-[11.5px] text-zinc-600">
+          {generalTags ? 'No tags yet' : tagsError ? 'The tags could not be loaded.' : 'Loading…'}
+        </div>
       )}
       </div>
       {relation && <TagRelationDialog tag={relation.tag} kind={relation.kind} onClose={() => setRelation(null)} />}
