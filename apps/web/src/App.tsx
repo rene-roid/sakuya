@@ -66,7 +66,7 @@ function PageError() {
 }
 
 export function App() {
-  const { loading, enabled, unlocked } = useAuth();
+  const { loading, unreachable, enabled, unlocked } = useAuth();
   const settings = useSettings(unlocked);
   const { pathname } = useLocation();
 
@@ -89,8 +89,17 @@ export function App() {
   }, [unlocked]);
 
   if (loading) return null;
-  // Only gate when the server says login is on. An unreachable server has no auth status at all,
-  // and showing a password prompt for it sends people hunting for a password that doesn't exist.
+  // Not the login screen: asking for a password here sends people hunting for one that doesn't exist.
+  if (unreachable) {
+    return (
+      <div role="alert" className="grid min-h-dvh place-items-center px-6 text-center text-sm text-zinc-400">
+        <div>
+          <div className="mb-1 text-base font-semibold text-zinc-100">Can't reach the server</div>
+          Sakuya may be starting or stopped. This page opens by itself when it answers.
+        </div>
+      </div>
+    );
+  }
   if (enabled && !unlocked) return <LoginGate />;
 
   return (

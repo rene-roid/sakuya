@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
@@ -42,17 +42,12 @@ export function BackupNowMeta() {
 
 export function BackupNowControl() {
   const queryClient = useQueryClient();
-  const { job, running } = useBackupJob();
+  const { running } = useBackupJob();
   const run = useMutation({
     mutationFn: api.runBackup,
     onSuccess: (started) => queryClient.setQueryData(['backup-job'], started.id),
     onError: toastError,
   });
-
-  useEffect(() => {
-    if (job?.status === 'done') toast('Backup written');
-    if (job?.status === 'done' || job?.status === 'error') queryClient.invalidateQueries({ queryKey: ['backups'] });
-  }, [job?.status, queryClient]);
 
   return (
     <button type="button" disabled={running || run.isPending} onClick={() => run.mutate()} className={buttonClass()}>

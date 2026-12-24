@@ -107,8 +107,8 @@ export function mediaRemoved(queryClient: QueryClient, id: number | number[]): v
   refetchDerived(queryClient);
 }
 
-/** Files came back from the Trash. Where they belong in each list only the server knows. */
-export function mediaRestored(queryClient: QueryClient): void {
+/** Files came or went and only the server knows which lists they belong in: a restore, a folder removed. */
+export function refetchAllMedia(queryClient: QueryClient): void {
   for (const key of ['media', 'discover', 'discover-shelves', 'character-media']) {
     queryClient.invalidateQueries({ queryKey: [key] });
   }

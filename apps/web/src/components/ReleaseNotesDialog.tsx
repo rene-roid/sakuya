@@ -11,7 +11,8 @@ export function ReleaseNotesDialog() {
   useEffect(() => {
     if (releases.length === 0) return;
     const lastSeen = localStorage.getItem(SEEN_RELEASE);
-    const pending = lastSeen ? releases.filter((r) => compareVersions(r.version, lastSeen) > 0) : releases;
+    // A browser that has never been here gets the newest notes only, not the whole history.
+    const pending = lastSeen ? releases.filter((r) => compareVersions(r.version, lastSeen) > 0) : releases.slice(0, 1);
     if (pending.length > 0) setUnseen(pending);
   }, []);
 
@@ -34,10 +35,13 @@ export function ReleaseNotesDialog() {
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-[18px] font-extrabold">What's new in Sakuya</div>
-          <div className="text-[12.5px] text-zinc-500">Here's what's changed since your last visit</div>
+          <div className="text-[12.5px] text-zinc-500">
+            {unseen.length > 1 ? "Here's what's changed since your last visit" : `Version ${unseen[0].version}`}
+          </div>
         </div>
         <button
           onClick={close}
+          aria-label="Close"
           className="cursor-pointer rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
         >
           <X size={18} />

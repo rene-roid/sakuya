@@ -9,7 +9,7 @@ import { settingLink } from '../lib/settingLinks';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { LoadError } from '../components/LoadError';
 import { toast, toastError } from '../components/Toast';
-import { mediaRestored } from '../lib/mediaCache';
+import { refetchAllMedia } from '../lib/mediaCache';
 
 const DAY = 86_400_000;
 
@@ -28,7 +28,7 @@ export function Trash() {
     mutationFn: (item: TrashItem) => api.restoreFromTrash(item.id),
     onSuccess: (res, item) => {
       toast(res.renamed ? `Restored as ${res.path.split(/[\\/]/).pop()}` : `Restored ${item.filename}`);
-      mediaRestored(queryClient);
+      refetchAllMedia(queryClient);
     },
     onError: toastError,
   });

@@ -27,14 +27,14 @@ const UPGRADE_HINT: Record<InstallKind, ReactNode> = {
  */
 export function UpdateToast() {
   const desktop = useDesktopUpdates();
-  const { data: system } = useQuery({ queryKey: ['system'], queryFn: api.system });
   if (desktop) return <DesktopUpdateToast state={desktop} />;
-  if (!system || desktopBridge()) return null;
-  return <ReleaseToast installKind={system.installKind ?? 'source'} />;
+  return desktopBridge() ? null : <ReleaseToast />;
 }
 
-function ReleaseToast({ installKind }: { installKind: InstallKind }) {
+function ReleaseToast() {
   const [latest, setLatest] = useState<string | null>(null);
+  // Only once there is something to say: the answer includes the size of every thumbnail on disk.
+  const { data: system } = useQuery({ queryKey: ['system'], queryFn: api.system, enabled: !!latest });
 
   useEffect(() => {
     const current = __APP_VERSION__;
@@ -43,7 +43,7 @@ function ReleaseToast({ installKind }: { installKind: InstallKind }) {
     });
   }, []);
 
-  if (!latest) return null;
+  if (!latest || !system) return null;
   const dismiss = () => {
     localStorage.setItem(DISMISSED, latest);
     setLatest(null);
@@ -52,7 +52,7 @@ function ReleaseToast({ installKind }: { installKind: InstallKind }) {
   return (
     <ToastFrame icon={<CircleArrowUp size={16} className="flex-none text-accent" />} onClose={dismiss}>
       Sakuya <span className="font-semibold">{latest}</span> is out — <WhatsNew />
-      <div className="text-[11.5px] text-zinc-500">{UPGRADE_HINT[installKind]}</div>
+      <div className="text-[11.5px] text-zinc-500">{UPGRADE_HINT[system.installKind ?? 'source']}</div>
     </ToastFrame>
   );
 }
@@ -136,7 +136,8 @@ function WhatsNew() {
 
 function ToastFrame({ icon, onClose, children }: { icon: ReactNode; onClose?: () => void; children: ReactNode }) {
   return (
-    <div className="toast-in fixed bottom-[calc(var(--dock-h)+24px)] left-6 z-[100] flex max-w-[calc(100vw-48px)] items-start gap-3 rounded-panel border border-line-hover bg-zinc-900 px-4 py-3 shadow-[0_8px_24px_rgba(0,0,0,0.5)]">
+    // At the top on phones: at the bottom it would sit under every short message (see Toast).
+    <div className="toast-in fixed bottom-[calc(var(--dock-h)+24px)] left-6 z-[100] max-sm:bottom-auto max-sm:top-[calc(var(--nav-h)+12px)] flex max-w-[calc(100vw-48px)] items-start gap-3 rounded-panel border border-line-hover bg-zinc-900 px-4 py-3 shadow-[0_8px_24px_rgba(0,0,0,0.5)]">
       <span className="mt-0.5">{icon}</span>
       <div className="text-[13px] text-zinc-200">{children}</div>
       {onClose && (

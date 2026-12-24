@@ -25,7 +25,7 @@ test('every Settings key appears in exactly one registry entry, or is named as s
   expect(owners.get('character_detection_enabled')).toEqual(['character-detection']);
   expect(owners.get('discover_enabled')).toEqual(['discover-enabled']);
   expect(owners.get('backup_keep')).toEqual(['backup-keep']);
-  expect(Object.keys(KEYS_SET_ELSEWHERE).sort()).toEqual(['downloader_concurrency', 'ui_style_chosen']);
+  expect(Object.keys(KEYS_SET_ELSEWHERE).sort()).toEqual(['ui_style_chosen']);
 });
 
 test('ids are unique kebab-case and every entry sits in a known section', () => {

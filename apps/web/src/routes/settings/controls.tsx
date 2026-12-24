@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import type { Job, Settings } from '@sakuya/shared';
 import { api, type ScheduleJobType } from '../../lib/api';
 import { formatBytes } from '../../lib/format';
-import { toast } from '../../components/Toast';
+import { toast, toastError } from '../../components/Toast';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Segmented } from '../../components/Segmented';
 import { UI_STYLES } from '../../components/UiStylePreview';
@@ -13,7 +13,7 @@ import { useSettings } from '../../hooks/useSettings';
 import { useUiStyle } from '../../hooks/useUiStyle';
 import { ToggleSwitch } from './ToggleSwitch';
 import { ProgressBar } from './JobHistory';
-import { ScheduleSelect, scheduleToValue, valueToPatch } from './JobSchedules';
+import { ScheduleSelect, runNowToast, scheduleToValue, valueToPatch } from './JobSchedules';
 import type {
   ActionEntry,
   ConfirmSpec,
@@ -53,7 +53,7 @@ function useSaveSettings() {
       merge(Object.fromEntries(keys.map((k) => [k, data[k]])) as Partial<Settings>);
     },
     onError: (err) => {
-      toast(err.message);
+      toastError(err);
       queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
   });
@@ -151,7 +151,8 @@ function SliderControl({ entry }: { entry: SliderEntry }) {
     flush.current = () => {
       clearTimeout(pending.current);
       flush.current = () => {};
-      save.mutate({ [entry.key]: String(next) });
+      // A value the server refused must not stay on screen as if it were in use.
+      save.mutate({ [entry.key]: String(next) }, { onError: () => setValue(null) });
     };
     pending.current = setTimeout(() => flush.current(), SLIDER_SAVE_DELAY);
   };
@@ -273,6 +274,8 @@ export function TaggerModelControl() {
       queryClient.invalidateQueries({ queryKey: ['tagger'] });
     },
   });
+  // Switching deletes the downloaded model, so a model that is ready asks first.
+  const [switchTo, setSwitchTo] = useState<string | null>(null);
   const select = useMutation({
     mutationFn: (modelId: string) => api.selectTaggerModel(modelId),
     onSuccess: (data) => {
@@ -288,7 +291,7 @@ export function TaggerModelControl() {
         aria-label="Tagger model"
         value={tagger?.model ?? ''}
         disabled={downloading || select.isPending}
-        onChange={(e) => select.mutate(e.target.value)}
+        onChange={(e) => (tagger?.status === 'ready' ? setSwitchTo(e.target.value) : select.mutate(e.target.value))}
         className={selectClass}
       >
         {(models ?? []).map((m) => (
@@ -306,6 +309,17 @@ export function TaggerModelControl() {
         >
           {downloading ? 'Downloading…' : 'Download'}
         </button>
+      )}
+      {switchTo && (
+        <Confirm
+          spec={{
+            title: 'Switch the tagger model?',
+            confirmLabel: 'Switch model',
+            body: `The model in use now (${formatBytes(tagger?.modelSizeBytes ?? 0)}) is deleted, and nothing is tagged until the new one is downloaded. Tags already on your files stay.`,
+          }}
+          onConfirm={() => select.mutate(switchTo)}
+          onCancel={() => setSwitchTo(null)}
+        />
       )}
     </>
   );
@@ -354,7 +368,6 @@ export function CharacterModelControl() {
       toast('Character model download started');
       queryClient.invalidateQueries({ queryKey: ['character-status'] });
     },
-    onError: (err) => toast(err.message),
   });
   if (!status || status.status === 'ready') return null;
   const downloading = status.status === 'downloading';
@@ -393,7 +406,6 @@ export function FindCharactersControl() {
       toast('Looking for characters…');
       queryClient.invalidateQueries({ queryKey: ['character-status'] });
     },
-    onError: (err) => toast(err.message),
   });
   const n = status?.pendingCount ?? 0;
   return (
@@ -438,7 +450,6 @@ export function SemanticModelControl() {
       toast('Search model download started');
       queryClient.invalidateQueries({ queryKey: ['semantic-status'] });
     },
-    onError: (err) => toast(err.message),
   });
   if (!status || status.status === 'ready') return null;
   const downloading = status.status === 'downloading';
@@ -490,7 +501,6 @@ function useIndexForSearch() {
       toast('Indexing files for search…');
       queryClient.invalidateQueries({ queryKey: ['semantic-status'] });
     },
-    onError: (err) => toast(err.message),
   });
 }
 
@@ -646,7 +656,7 @@ export function HomeFolderControl() {
   );
 }
 
-export function ScheduleControl({ jobType }: { jobType: ScheduleJobType }) {
+export function ScheduleControl({ jobType, label }: { jobType: ScheduleJobType; label: string }) {
   const queryClient = useQueryClient();
   const { data: schedules } = useQuery({ queryKey: ['job-schedules'], queryFn: api.jobSchedules });
   const update = useMutation({
@@ -658,11 +668,12 @@ export function ScheduleControl({ jobType }: { jobType: ScheduleJobType }) {
   });
   const runNow = useMutation({
     mutationFn: () => api.runJobsNow('global', jobType),
-    onSuccess: () => toast('Jobs enqueued'),
+    onSuccess: runNowToast,
   });
   return (
     <>
       <ScheduleSelect
+        label={`${label} schedule`}
         value={scheduleToValue(schedules?.globals[jobType], 'global')}
         disabled={!schedules || update.isPending}
         onChange={(next) => update.mutate(valueToPatch(next, jobType))}

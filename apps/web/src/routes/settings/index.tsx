@@ -111,10 +111,28 @@ function SettingsPage() {
       main.scrollTop = 0;
       return;
     }
-    row.scrollIntoView({ block: 'center' });
+    // Sections above the row load and grow after it was scrolled to, so it is put back until they
+    // settle, unless the user has started scrolling themselves. A row taller than the page (the
+    // library manager) shows its top.
+    const place = () => row.scrollIntoView({ block: row.offsetHeight > main.clientHeight ? 'start' : 'center' });
+    place();
+    const resized = new ResizeObserver(place);
+    for (const child of main.children) resized.observe(child);
+    const stop = () => resized.disconnect();
+    const listening = new AbortController();
+    for (const type of ['wheel', 'pointerdown', 'keydown']) {
+      main.addEventListener(type, stop, { passive: true, signal: listening.signal });
+    }
     setFlashId(hash);
-    const timer = setTimeout(() => setFlashId(null), FLASH_MS);
-    return () => clearTimeout(timer);
+    const timer = setTimeout(() => {
+      stop();
+      setFlashId(null);
+    }, FLASH_MS);
+    return () => {
+      stop();
+      clearTimeout(timer);
+      listening.abort();
+    };
   }, [section.id, hash, location.key, searching]);
 
   // On phones the sections are one scrolling strip; keep the open one in view.
@@ -144,7 +162,7 @@ function SettingsPage() {
           onEnter={() => results[0] && openSetting(results[0])}
           inputRef={searchRef}
         />
-        <div ref={stripRef} className="scrollbar-hide -mx-4 flex gap-1 overflow-x-auto px-4 sm:mx-0 sm:flex-col sm:gap-0.5 sm:overflow-visible sm:px-0">
+        <div ref={stripRef} className="scrollbar-hide -mx-4 flex gap-1 overflow-x-auto px-4 sm:mx-0 sm:min-h-0 sm:flex-col sm:gap-0.5 sm:overflow-x-visible sm:overflow-y-auto sm:px-0">
           {SECTIONS.map((s, i) => (
             <Fragment key={s.id}>
               {s.group !== SECTIONS[i - 1]?.group && (

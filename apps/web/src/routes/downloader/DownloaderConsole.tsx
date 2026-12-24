@@ -87,7 +87,7 @@ export function DownloaderConsole() {
       >
         {buffer || 'No output yet.'}
       </pre>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono text-[12.5px] text-zinc-600">{running ? '>' : '$ gallery-dl'}</span>
         <input
           value={input}
@@ -96,7 +96,8 @@ export function DownloaderConsole() {
             if (e.key === 'Enter') submit();
           }}
           placeholder={running ? 'Type a response…' : 'e.g. oauth:pixiv'}
-          className="flex-1 rounded-field border border-line bg-zinc-900 px-2.5 py-[7px] font-mono text-[12.5px] text-zinc-100 outline-none placeholder:text-zinc-600"
+          aria-label={running ? 'Input for the running command' : 'gallery-dl command'}
+          className="min-w-[160px] flex-1 rounded-field border border-line bg-zinc-900 px-2.5 py-[7px] font-mono text-[12.5px] text-zinc-100 outline-none placeholder:text-zinc-600"
         />
         {!running && (
           <button

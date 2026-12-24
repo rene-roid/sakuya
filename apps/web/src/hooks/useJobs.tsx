@@ -8,17 +8,35 @@ import { useEventSource } from './useEventSource';
 /** The cached queries a finished job makes stale. Refetching media reloads every page scrolled so far. */
 function staleKeys(type: JobType): string[] {
   switch (type) {
-    case 'backup':
     case 'transcode':
-    case 'hash':
-    case 'downloader-install':
       return [];
+    case 'backup':
+      return ['backups'];
+    case 'downloader-install':
+      return ['downloader-status'];
+    case 'hash':
+      return ['tagger', 'similar', 'duplicates'];
+    case 'cleanup':
+      return ['system', 'tags', 'trash'];
     case 'embeddings':
       return ['semantic-status'];
     case 'model-download':
-      return ['tagger', 'settings', 'semantic-status'];
+      return ['tagger', 'settings', 'semantic-status', 'character-status'];
     default:
-      return ['media', 'media-detail', 'dashboard', 'libraries', 'tags', ...(type === 'tag' ? ['tagger'] : [])];
+      return [
+        'media',
+        'media-detail',
+        'dashboard',
+        'libraries',
+        'tags',
+        'tags-summary',
+        'system',
+        // How many files each kind of indexing still has to do.
+        'tagger',
+        'semantic-status',
+        'character-status',
+        ...(type === 'characters' ? ['characters', 'character', 'character-media', 'media-detections'] : []),
+      ];
   }
 }
 

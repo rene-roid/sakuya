@@ -32,6 +32,10 @@
   --color-line-hover: #52525b;
   --color-surface: #111113;
   --color-bar: rgb(9 9 11 / 0.9);
+  /* The two muted text greys, a step lighter than Tailwind's: those reach 2.4:1 and 3.9:1 on a panel, and
+     small text needs 4.5:1. */
+  --color-zinc-500: #8e8e98;
+  --color-zinc-600: #81818b;
   --radius-btn: 7px;
   --radius-field: 7px;
   --radius-panel: 10px;
@@ -50,6 +54,13 @@
   --radius-field: 10px;
   --radius-panel: 14px;
   --radius-media: 10px;
+}
+
+/* White on a light accent, Teal of the three, is hard to read, so its buttons get black text. */
+@supports (color: oklch(from white l c h)) {
+  .bg-accent.text-white {
+    color: oklch(from var(--accent) calc((0.68 - l) * infinity) 0 0);
+  }
 }
 
 html {
