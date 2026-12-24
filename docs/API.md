@@ -100,6 +100,8 @@ uploaded media). Response: `{ ok: true }`.
 
 ### `POST /api/libraries/:id/scan`
 Enqueue a scan job for the library's folders. Response: `{ job: Job }`.
+Items whose files are gone are removed, unless the drive they were on looks unmounted: those are kept, the job
+ends as an error that names the folder, and they are looked at again by the next scan.
 
 ### `GET /api/libraries/:id/cover`
 Serve the library's custom cover image file, if one is set. `404` if none/missing.
@@ -452,6 +454,11 @@ Response: cleanup result object (see `services/cleanup.ts`).
 Database backups are written to `<dataDir>/backups` with `VACUUM INTO`, on the `backup` job
 schedule (daily by default) and before a desktop update. After each one, all but the newest
 `backup_keep` (default 7) are deleted.
+
+To restore one, stop Sakuya and copy it over `tbge.db` in the data folder. If the old database left unfinished
+changes behind (`tbge.db-wal`, after a crash or a kill), the next start moves them to `tbge.db-wal.replaced`
+instead of writing them into the backup. That only works for backups Sakuya made: with a copy of `tbge.db` made by
+hand, delete `tbge.db-wal` and `tbge.db-shm` too.
 
 ### `GET /api/backups`
 Response (`BackupsPayload`): `{ backups: { name, sizeBytes, createdAt }[], keep: number, dir: string }`,

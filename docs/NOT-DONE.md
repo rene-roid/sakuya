@@ -61,6 +61,12 @@ The roadmap plan asked for ten live test lanes per PR on cloud VMs and a 30 to 6
 - A web page can still read from a Sakuya without a login if it points its own domain at this machine (DNS rebinding). Writes from other websites are refused; checking the `Host` header would also refuse people who use a name of their own. Turn login on if that matters.
 - In Docker every client reaches the server through the web container, so five wrong passwords from one device lock all of them out for ten minutes.
 - Deleting a library of 100,000 files takes about a minute. The time goes into the search index, and other requests are answered meanwhile.
+- A scan tells an unmounted drive from deleted files by the device each file was on. When it can't be sure, it keeps the items and says so: after moving a library to a new drive while also deleting most of it, or when a drive comes back both renumbered and with every file rewritten. Delete those items, or remove the folder from the library.
+- Two removable drives that take turns on the same mount point and get the same device number look like one drive.
+- Files moved from one library's folder to another's are indexed as new, without their tags and likes.
+- A `~/.sakuya` that is a link to another folder can't be moved from Settings. It says so and changes nothing.
+- With 100,000 files, the first Discover page after a like or a minute's pause keeps the server busy for 3 to 5 seconds, and the Characters page (50,000 faces) for about 1 second. Other requests wait meanwhile.
+- The Downloader page draws every download it knows. With 9,000 of them it takes several seconds to open.
 - No live gallery-dl run (gallery-dl is not installed here). A fake gallery-dl in the tests writes the sidecar.
 
 ## Test data
