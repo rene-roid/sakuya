@@ -775,14 +775,14 @@ function BoardsSection({ mediaId, boards }: { mediaId: number; boards: Board[] }
         {boards.map((board) => (
           <div
             key={board.id}
-            className="flex items-center gap-[5px] rounded-full bg-zinc-800 py-1 pl-2.5 pr-[5px] text-xs text-zinc-200"
+            className="flex items-center gap-[5px] rounded-full bg-zinc-800 py-1 pl-2.5 pr-[5px] text-xs text-zinc-200 [@media(hover:none)]:py-0.5 [@media(hover:none)]:pr-1"
           >
             <Link to={`/boards/${board.id}`} className="cursor-pointer hover:underline">
               {board.name}
             </Link>
             <button
               title="Remove from board"
-              className="flex h-[15px] w-[15px] cursor-pointer items-center justify-center rounded-full bg-white/10 [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 hover:bg-white/20"
+              className="flex h-[15px] w-[15px] cursor-pointer items-center justify-center rounded-full bg-white/10 [@media(hover:none)]:h-6 [@media(hover:none)]:w-6 hover:bg-white/20"
               onClick={() => removeMutation.mutate(board.id)}
             >
               <X size={11} />
@@ -904,7 +904,7 @@ function TagPill({
   return (
     <div
       title={`${tag.name} · ${tag.confidence != null ? `${tag.source} ${(tag.confidence * 100).toFixed(0)}%` : tag.source}`}
-      className={`relative flex min-w-0 max-w-full items-center gap-[5px] rounded-full py-1 pl-2.5 pr-[5px] text-xs ${categoryClasses(tag.category)} ${
+      className={`relative flex min-w-0 max-w-full items-center gap-[5px] rounded-full py-1 pl-2.5 pr-[5px] text-xs [@media(hover:none)]:py-0.5 [@media(hover:none)]:pr-1 ${categoryClasses(tag.category)} ${
         // Added by an implication, so it goes away with the tag that implies it.
         tag.source === 'implied' ? 'outline-1 -outline-offset-1 outline-dashed outline-white/30' : ''
       }`}
@@ -913,7 +913,7 @@ function TagPill({
         <TagName tag={tag} />
       </button>
       <button
-        className="flex h-[15px] w-[15px] flex-none cursor-pointer items-center justify-center rounded-full bg-white/10 [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 hover:bg-white/20"
+        className="flex h-[15px] w-[15px] flex-none cursor-pointer items-center justify-center rounded-full bg-white/10 [@media(hover:none)]:h-6 [@media(hover:none)]:w-6 hover:bg-white/20"
         onClick={(e) => {
           // Grows towards the side of the panel that has room for it.
           const pill = e.currentTarget.parentElement!;
@@ -927,7 +927,7 @@ function TagPill({
         <ChevronDown size={11} />
       </button>
       <button
-        className="flex h-[15px] w-[15px] flex-none cursor-pointer items-center justify-center rounded-full bg-white/10 [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 hover:bg-white/20"
+        className="flex h-[15px] w-[15px] flex-none cursor-pointer items-center justify-center rounded-full bg-white/10 [@media(hover:none)]:h-6 [@media(hover:none)]:w-6 hover:bg-white/20"
         onClick={onRemove}
         aria-label={`Remove ${tag.name}`}
         title="Remove tag"
