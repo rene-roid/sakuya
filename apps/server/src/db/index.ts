@@ -2,10 +2,11 @@ import path from 'node:path';
 import { Database } from 'bun:sqlite';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { DATA_DIR, DB_PATH } from '../lib/config';
-import { relocateMovedUploads } from '../lib/storage';
+import { dropForeignLog, relocateMovedUploads } from '../lib/storage';
 import * as schema from './schema';
 import { phashBands, PHASH_BAND_COUNT } from '../lib/phashBands';
 
+dropForeignLog(DB_PATH);
 export const sqlite = new Database(DB_PATH, { create: true });
 sqlite.exec('PRAGMA journal_mode = WAL;');
 sqlite.exec('PRAGMA foreign_keys = ON;');

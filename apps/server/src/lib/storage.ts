@@ -55,6 +55,25 @@ export function relocateMovedUploads(db: Database, dataDir: string): void {
   }
 }
 
+/**
+ * Restoring a backup is copying it over the database. After a crash or a kill the log of the old
+ * database is still next to it, and SQLite would write that into the backup: the changes come back, or
+ * the file ends up corrupt. The header tells them apart, since the database in use is always in WAL
+ * mode (2) and `VACUUM INTO` writes a backup that is not (1). Call before opening the database.
+ */
+export function dropForeignLog(dbFile: string): void {
+  if (!fs.existsSync(`${dbFile}-wal`) || !fs.existsSync(dbFile)) return;
+  const header = Buffer.alloc(20);
+  const fd = fs.openSync(dbFile, 'r');
+  try {
+    if (fs.readSync(fd, header, 0, 20, 0) < 20 || header[18] !== 1) return;
+  } finally {
+    fs.closeSync(fd);
+  }
+  for (const suffix of ['-wal', '-shm']) fs.rmSync(dbFile + suffix, { force: true });
+  console.log('Found a restored backup, and dropped the unfinished changes of the database it replaced.');
+}
+
 /** Move everything in `from` into `to` by renames, the database last. Both are on one filesystem. */
 function moveInto(from: string, to: string): void {
   if (!fs.existsSync(to)) return fs.renameSync(from, to);
