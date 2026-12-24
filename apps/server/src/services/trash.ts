@@ -1,13 +1,22 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { BulkFailure, TrashItem, TrashPayload, TrashRemoveResult, TrashRestoreResult } from '@sakuya/shared';
+import type {
+  BulkFailure,
+  TagCategory,
+  TagSource,
+  TrashItem,
+  TrashPayload,
+  TrashRemoveResult,
+  TrashRestoreResult,
+} from '@sakuya/shared';
 import { sqlite } from '../db';
 import { DATA_DIR } from '../lib/config';
 import { chunkIds, type MediaRow } from '../lib/mediaByIds';
 import { removeMediaRows } from './mediaRemoval';
 import { sidecarOnDisk } from './sidecar';
-import { refreshUsageCounts } from './tagger';
+import { linkTag, recomputeImplied } from './tagRelations';
+import { refreshUsageCounts, upsertTag } from './tagger';
 import { thumbPathFor } from './thumbnailer';
 import { transcodePathFor } from './transcoder';
 import { spritePathFor } from './videoSprite';
@@ -73,9 +82,11 @@ interface Snapshot {
   media: Record<string, unknown>;
   libraryName: string | null;
   wasCover: boolean;
-  tags: { name: string; category: string; source: string; confidence: number | null }[];
-  vetoes: { name: string; category: string; createdAt: number }[];
+  tags: { name: string; category: TagCategory; source: TagSource; confidence: number | null }[];
+  vetoes: { name: string; category: TagCategory; createdAt: number }[];
   boards: { boardId: number; addedAt: number }[];
+  /** "Not interested" marks. Missing from entries trashed before they were kept. */
+  feedback?: { kind: string; at: number }[];
   /** File name of the gallery-dl sidecar that went to the trash with the file. */
   sidecar?: string;
 }
@@ -104,6 +115,7 @@ function snapshot(id: number): Snapshot {
     boards: sqlite
       .query('SELECT board_id AS boardId, added_at AS addedAt FROM board_media WHERE media_id = ?')
       .all(id) as Snapshot['boards'],
+    feedback: sqlite.query('SELECT kind, at FROM media_feedback WHERE media_id = ?').all(id) as Snapshot['feedback'],
   };
 }
 
@@ -199,35 +211,69 @@ async function moveToTrash(rows: MediaRow[], now: number, claimed: string[]): Pr
     }),
   );
 
+  const pending = new Map(moved.map((m) => [m.row.id, m]));
+  const ids = [...pending.keys(), ...gone];
   try {
-    sqlite.transaction(() => {
-      const insert = insertTrash();
-      for (const { row, dir } of moved) {
-        insert.run(
-          row.id,
-          row.libraryId,
-          row.filename,
-          row.type,
-          row.sizeBytes,
-          row.path,
-          dir,
-          now,
-          JSON.stringify(snapshots.get(row.id)),
-        );
+    const insert = insertTrash();
+    await removeMediaRows(ids, (part) => {
+      for (const id of part) {
+        const entry = pending.get(id);
+        if (!entry) continue;
+        const { row, dir } = entry;
+        const json = JSON.stringify(snapshots.get(id));
+        insert.run(id, row.libraryId, row.filename, row.type, row.sizeBytes, row.path, dir, now, json);
       }
-      removeMediaRows([...moved.map((m) => m.row.id), ...gone]);
-    })();
+    });
   } catch (err) {
     for (const { row, dir } of moved) {
-      await moveFile(path.join(TRASH_DIR, dir, path.basename(row.path)), row.path).catch(() => {});
-      for (const [live, trashed] of derivedFiles(row.id, dir)) await moveIfPresent(trashed, live);
-      const sidecar = snapshots.get(row.id)!.sidecar;
-      if (sidecar) await moveIfPresent(path.join(TRASH_DIR, dir, DERIVED, SIDECAR), path.join(path.dirname(row.path), sidecar));
-      fs.rmSync(path.join(TRASH_DIR, dir), { recursive: true, force: true });
+      // Steps before the failed one are in the trash for good, with their rows.
+      if (sqlite.query('SELECT 1 FROM trash WHERE trashed_path = ?').get(dir)) continue;
+      await putBack(row.id, row.path, dir, snapshots.get(row.id)!.sidecar).catch((e) =>
+        console.error(`[sakuya] could not put ${row.path} back from the trash:`, e),
+      );
     }
     throw err;
   }
-  return { removed: [...moved.map((m) => m.row.id), ...gone], failed };
+  return { removed: ids, failed };
+}
+
+/** Undo a move into the trash that never got its trash row. */
+async function putBack(id: number, original: string, dir: string, sidecar: string | undefined): Promise<void> {
+  const abs = path.join(TRASH_DIR, dir);
+  await moveFile(path.join(abs, path.basename(original)), original);
+  for (const [live, trashed] of derivedFiles(id, dir)) await moveIfPresent(trashed, live);
+  if (sidecar) await moveIfPresent(path.join(abs, DERIVED, SIDECAR), path.join(path.dirname(original), sidecar));
+  fs.rmSync(abs, { recursive: true, force: true });
+}
+
+/**
+ * Put back what a server killed in the middle of a delete had already moved. The rows still say those
+ * files are in the library, so the next scan would drop their tags and likes, and "Empty trash" the
+ * files. Runs at boot, before any job.
+ */
+export async function recoverInterruptedDeletes(): Promise<void> {
+  const known = new Set(
+    (sqlite.query('SELECT trashed_path AS dir FROM trash').all() as { dir: string }[]).map((r) => r.dir),
+  );
+  const entries = await fsp.readdir(TRASH_DIR).catch(() => [] as string[]);
+  // Named by freshTrashDir: <time>-<media id>[-<n>].
+  const orphans = entries.filter((dir) => !known.has(dir) && !busy.has(dir) && /^[0-9a-z]+-\d+(-\d+)?$/.test(dir));
+  for (const dir of orphans) busy.add(dir);
+  let restored = 0;
+  for (const dir of orphans) {
+    try {
+      const id = Number(dir.split('-')[1]);
+      const row = sqlite.query('SELECT path FROM media WHERE id = ?').get(id) as { path: string } | null;
+      if (!row || fs.existsSync(row.path) || !fs.existsSync(path.join(TRASH_DIR, dir, path.basename(row.path)))) continue;
+      await putBack(id, row.path, dir, `${path.basename(row.path)}.json`);
+      restored++;
+    } catch (err) {
+      console.error(`[sakuya] could not put back ${dir} from an interrupted delete:`, err);
+    } finally {
+      busy.delete(dir);
+    }
+  }
+  if (restored) console.log(`[sakuya] put back ${restored} files from a delete that never finished`);
 }
 
 interface TrashRow {
@@ -316,16 +362,6 @@ function renamedSidecar(name: string, original: string, target: string): string 
   return name;
 }
 
-function tagId(name: string, category: string): number {
-  const existing = sqlite.query('SELECT id FROM tags WHERE name = ?').get(name) as { id: number } | null;
-  if (existing) return existing.id;
-  return (
-    sqlite.query('INSERT INTO tags (name, category) VALUES (?, ?) RETURNING id').get(name, category) as {
-      id: number;
-    }
-  ).id;
-}
-
 /**
  * Put a trashed file back at its original path and re-insert its media row under the same id, so
  * its thumbnail, transcode, tags, like, boards and vetoes all come back with it. Refuses (409) when
@@ -376,18 +412,21 @@ async function restoreEntry(id: number, row: TrashRow): Promise<TrashRestoreResu
         .get(...(columns.map((c) => values[c]) as never[])) as { id: number };
       mediaId = inserted.id;
 
-      const link = sqlite.prepare(
-        'INSERT OR IGNORE INTO media_tags (media_id, tag_id, confidence, source) VALUES (?, ?, ?, ?)',
-      );
-      for (const tag of snap.tags) {
-        const tid = tagId(tag.name, tag.category);
-        link.run(mediaId, tid, tag.confidence, tag.source);
-        touchedTags.push(tid);
-      }
+      // Through upsertTag and linkTag, like every other write: a tag merged away while the item sat in
+      // the trash comes back as what it was merged into, and implied tags follow today's implications.
       const veto = sqlite.prepare(
         'INSERT OR IGNORE INTO media_tag_vetoes (media_id, tag_id, created_at) VALUES (?, ?, ?)',
       );
-      for (const v of snap.vetoes) veto.run(mediaId, tagId(v.name, v.category), v.createdAt);
+      for (const v of snap.vetoes) veto.run(mediaId, upsertTag(v.name, v.category), v.createdAt);
+      for (const tag of snap.tags) {
+        if (tag.source === 'implied') continue;
+        const tid = upsertTag(tag.name, tag.category);
+        linkTag(mediaId, tid, tag.source, tag.confidence);
+        touchedTags.push(tid);
+      }
+      touchedTags.push(...recomputeImplied([mediaId], true));
+      const feedback = sqlite.prepare('INSERT OR IGNORE INTO media_feedback (media_id, kind, at) VALUES (?, ?, ?)');
+      for (const f of snap.feedback ?? []) feedback.run(mediaId, f.kind, f.at);
       const board = sqlite.prepare(
         `INSERT OR IGNORE INTO board_media (board_id, media_id, added_at)
          SELECT id, ?, ? FROM boards WHERE id = ?`,

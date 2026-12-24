@@ -5,7 +5,7 @@ import sharp, { type Sharp } from 'sharp';
 import { and, eq, isNull } from 'drizzle-orm';
 import { THUMBS_DIR } from '../lib/config';
 import { db, schema } from '../db';
-import { FFMPEG_PATH } from '../lib/run';
+import { FFMPEG_PATH, track } from '../lib/run';
 import { thumbnailCacheEnabled } from '../lib/settings';
 import { mediaIdsWhere } from '../lib/mediaByIds';
 import { enqueueJob, eachWithProgress, type JobHandle } from './jobQueue';
@@ -53,12 +53,10 @@ const SCALE = `scale=w='trunc(iw*min(${FRAME_SHORT_SIDE}/min(iw\\,ih)\\,${FRAME_
 /** Run ffmpeg writing one PNG to stdout; resolves null when it wrote nothing. */
 function ffmpegPng(args: string[]): Promise<Buffer | null> {
   return new Promise((resolve, reject) => {
-    const proc = spawn(
-      FFMPEG_PATH,
-      ['-v', 'error', '-threads', '1', ...args, '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'],
-      {
+    const proc = track(
+      spawn(FFMPEG_PATH, ['-v', 'error', '-threads', '1', ...args, '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'], {
         stdio: ['ignore', 'pipe', 'pipe'],
-      },
+      }),
     );
     const chunks: Buffer[] = [];
     let stderr = '';

@@ -187,11 +187,14 @@ describe('tag thresholds', () => {
     expect(confidenceThresholds()).toEqual({ general: 0.35, character: 0.85 });
   });
 
-  test('each key is editable through the settings API and clamped to 0-100', async () => {
+  test('each key is editable through the settings API and refuses what is out of range', async () => {
     const { confidenceThresholds } = await import('./lib/settings');
-    await settings({ confidence_threshold: '50', confidence_threshold_character: '120' });
+    await settings({ confidence_threshold: '50', confidence_threshold_character: '100' });
     expect(confidenceThresholds()).toEqual({ general: 0.5, character: 1 });
-    await settings({ confidence_threshold: '35', confidence_threshold_character: 'junk' });
-    expect(confidenceThresholds()).toEqual({ general: 0.35, character: 0.85 });
+    for (const bad of ['120', '0', 'junk', '']) {
+      const refused = await settings({ confidence_threshold: '60', confidence_threshold_character: bad });
+      expect(refused.error).toContain('confidence_threshold_character');
+    }
+    expect(confidenceThresholds()).toEqual({ general: 0.5, character: 1 });
   });
 });

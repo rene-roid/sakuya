@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import ffmpegStatic from 'ffmpeg-static';
 import ffprobeStatic from 'ffprobe-static';
 
@@ -11,10 +11,25 @@ export const FFPROBE_PATH: string = fs.existsSync(ffprobeStatic.path) ? ffprobeS
 /** Comfortably more than the 300 characters reported on failure, small enough to never matter. */
 const STDERR_TAIL = 4_000;
 
+const children = new Set<ChildProcess>();
+
+/** Remember a child process so it stops with the server instead of outliving it. Returns it. */
+export function track<T extends ChildProcess>(child: T): T {
+  children.add(child);
+  const forget = () => children.delete(child);
+  child.once('close', forget);
+  child.once('error', forget);
+  return child;
+}
+
+export function killChildren(): void {
+  for (const child of children) child.kill();
+}
+
 /** Run a command to completion and resolve with its stdout; a non-zero exit rejects with the end of stderr. */
 export function run(cmd: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    const proc = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const proc = track(spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }));
     let stdout = '';
     // Keep only the tail: ffmpeg emits a progress line every few hundred ms and transcoding a
     // large video runs for hours, so appending the whole stream grew a string for the life of

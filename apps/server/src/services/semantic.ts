@@ -6,7 +6,7 @@ import { CLIP_MODEL_ID } from '../lib/config';
 import { semanticSearchEnabled } from '../lib/settings';
 import { float16Table, packFloat16, unpackFloat16 } from '../lib/vectors';
 import { thumbPathFor } from './thumbnailer';
-import { enqueueJob, eachWithProgress, type JobHandle } from './jobQueue';
+import { eachWithProgress, type JobHandle } from './jobQueue';
 import { clipEncoder, clipModelBytes, clipModelsDownloading, clipModelsReady } from './semanticModels';
 
 // --- Embedding ------------------------------------------------------------------------------
@@ -71,10 +71,6 @@ async function embedOne(mediaId: number): Promise<void> {
   }
   // The media may have been deleted while the model ran; the FK would reject the row.
   if (sqlite.query('SELECT 1 FROM media WHERE id = ?').get(mediaId)) saveEmbedding(mediaId, vec);
-}
-
-export function enqueueEmbeddingJob(mediaIds: number[], label: string, libraryId: number | null = null) {
-  return enqueueJob('embeddings', label, (job) => runEmbeddingJob(job, mediaIds), libraryId);
 }
 
 export async function runEmbeddingJob(job: JobHandle, mediaIds: number[]): Promise<string> {
@@ -265,7 +261,8 @@ const RANKING_CACHE_SIZE = 4;
  * Score media matching `where` (the grid's other filters, as SQL over `media m`) by how well they
  * fit `text`. Nothing is scored when the feature is off, the model is missing or nothing is
  * embedded yet; `info` says which, so the page can offer the fix. Infinite scroll reads the same
- * search page after page, so its scores are kept until the index changes.
+ * search page after page, so later pages reuse the first one's scores. A first page never does: a like
+ * or a tag may have changed what the filters match since.
  */
 export async function describeSearch(
   text: string,
@@ -280,10 +277,10 @@ export async function describeSearch(
   if (!ids.length) return { info: info('empty'), ranking: EMPTY };
 
   const key = JSON.stringify([text.trim().toLowerCase(), where.conds, where.params, indexVersion]);
-  let ranking = rankingCache.get(key);
-  if (ranking) {
-    rankingCache.delete(key);
-  } else {
+  let ranking = firstPage ? undefined : rankingCache.get(key);
+  // Written again below either way, which also moves it to the end of the eviction order.
+  rankingCache.delete(key);
+  if (!ranking) {
     const allowed = where.conds.length
       ? new Set(
           (

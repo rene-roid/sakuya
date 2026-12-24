@@ -1,5 +1,5 @@
-import { eq, and, inArray, isNull } from 'drizzle-orm';
-import type { JobSchedule, ScheduleJobType } from '@sakuya/shared';
+import { eq, and, desc, inArray, isNull } from 'drizzle-orm';
+import type { Job, JobSchedule, ScheduleJobType } from '@sakuya/shared';
 import { db, schema } from '../db';
 import { enqueueScanJob } from './scanner';
 import { runTagJob, runHashJob, modelReady, untaggedMediaIds, unhashedImageIds } from './tagger';
@@ -15,7 +15,6 @@ import { runEmbeddingJob, unembeddedMediaIds } from './semantic';
 import { clipModelsReady } from './semanticModels';
 import { mediaIdsWhere } from '../lib/mediaByIds';
 
-const timers = new Map<string, ReturnType<typeof setInterval>>();
 const PER_LIBRARY_TYPES: ScheduleJobType[] = ['scan', 'tag', 'hash'];
 const GLOBAL_TYPES: ScheduleJobType[] = ['cleanup', 'backup'];
 
@@ -24,9 +23,8 @@ const DEFAULT_GLOBALS: Partial<Record<ScheduleJobType, JobSchedule>> = {
   backup: { mode: 'interval', intervalMinutes: 1440 },
 };
 
-/** How often a backup schedule checks whether its next backup is due. */
-const BACKUP_CHECK_MS = 10 * 60_000;
-let lastBackupAttempt = 0;
+/** How often schedules are checked. The shortest interval the settings page offers is 15 minutes. */
+const CHECK_MS = 60_000;
 
 function activeJobForLibrary(libraryId: number | null, jobType: ScheduleJobType): boolean {
   const active = db
@@ -69,64 +67,67 @@ function libraryName(libraryId: number): string {
   return lib?.name ?? 'Library';
 }
 
+type CatchUpType = 'tag' | 'hash' | 'transcode' | 'characters' | 'embeddings';
+
+const CATCH_UP: Record<
+  CatchUpType,
+  { label: string; pending: (libraryId: number) => number[]; run: (job: JobHandle, ids: number[]) => Promise<string> }
+> = {
+  tag: { label: 'AI tag', pending: untaggedMediaIds, run: runTagJob },
+  hash: { label: 'Compute image hashes', pending: unhashedImageIds, run: runHashJob },
+  transcode: {
+    label: 'Transcode',
+    pending: (libraryId) =>
+      mediaIdsWhere(and(eq(schema.media.type, 'video'), isNull(schema.media.transcodedAt)), libraryId),
+    run: runTranscodeJob,
+  },
+  characters: { label: 'Find characters', pending: unscannedMediaIds, run: runCharacterJob },
+  embeddings: { label: 'Index for search', pending: unembeddedMediaIds, run: runEmbeddingJob },
+};
+
 /**
- * Queue a job that brings one library up to date. It reads the pending ids when it starts, not when
- * it is queued, so one still waiting covers what later scans index. One per library and type runs
- * at a time, so the next one starts after the current one has marked its ids done.
+ * Queue a job that brings one library up to date, or return null when nothing is pending. It reads the
+ * pending ids when it starts, not when it is queued, so one still waiting covers what later scans index.
+ * One per library and type runs at a time, so the next one starts after the current one has marked its
+ * ids done.
  */
-function enqueueCatchUp(
-  jobType: 'tag' | 'hash' | 'transcode' | 'characters' | 'embeddings',
-  label: string,
-  libraryId: number,
-  pending: () => number[],
-  run: (job: JobHandle, ids: number[]) => Promise<string>,
-): void {
-  if (!pending().length) return;
-  enqueueJob(
+function enqueueCatchUp(jobType: CatchUpType, libraryId: number): Job | null {
+  const { label, pending, run } = CATCH_UP[jobType];
+  if (!pending(libraryId).length) return null;
+  return enqueueJob(
     jobType,
     `${label}: ${libraryName(libraryId)}`,
-    (job) => run(job, pending()),
+    (job) => run(job, pending(libraryId)),
     libraryId,
     `${jobType}:${libraryId}`,
   );
 }
 
-function dispatchTagForLibrary(libraryId: number): void {
-  if (!aiTaggingEnabled() || !modelReady()) return;
-  enqueueCatchUp('tag', 'AI tag', libraryId, () => untaggedMediaIds(libraryId), runTagJob);
+/**
+ * "Run now" from the settings page: the same per-library jobs a scan queues, so running both does each
+ * file once. Returns the first job, or null when nothing is pending anywhere.
+ */
+export function catchUpEveryLibrary(jobType: CatchUpType): Job | null {
+  const libraries = db.select({ id: schema.libraries.id }).from(schema.libraries).all();
+  return libraries.map(({ id }) => enqueueCatchUp(jobType, id)).filter((job) => job !== null)[0] ?? null;
 }
 
-function dispatchHashForLibrary(libraryId: number): void {
-  enqueueCatchUp('hash', 'Compute image hashes', libraryId, () => unhashedImageIds(libraryId), runHashJob);
+function dispatchTagForLibrary(libraryId: number): Job | null {
+  return aiTaggingEnabled() && modelReady() ? enqueueCatchUp('tag', libraryId) : null;
 }
 
-function dispatchTranscodeForLibrary(libraryId: number): void {
-  if (!videoTranscodeEnabled()) return;
-  const pending = () =>
-    mediaIdsWhere(and(eq(schema.media.type, 'video'), isNull(schema.media.transcodedAt)), libraryId);
-  enqueueCatchUp('transcode', 'Transcode', libraryId, pending, runTranscodeJob);
-}
-
-function dispatchCharactersForLibrary(libraryId: number): void {
-  if (!characterDetectionEnabled() || !characterModelsReady()) return;
-  enqueueCatchUp('characters', 'Find characters', libraryId, () => unscannedMediaIds(libraryId), runCharacterJob);
-}
-
-function dispatchEmbeddingsForLibrary(libraryId: number): void {
-  if (!semanticSearchEnabled() || !clipModelsReady()) return;
-  enqueueCatchUp('embeddings', 'Index for search', libraryId, () => unembeddedMediaIds(libraryId), runEmbeddingJob);
-}
-
-function dispatchForLibrary(jobType: ScheduleJobType, libraryId: number): void {
-  if (activeJobForLibrary(GLOBAL_TYPES.includes(jobType) ? null : libraryId, jobType)) return;
+/** Queue one scheduled job for a library (null for the global types). Returns null when there was nothing to start. */
+function dispatch(jobType: ScheduleJobType, libraryId: number | null): Job | null {
+  if (activeJobForLibrary(libraryId, jobType)) return null;
   try {
-    if (jobType === 'scan') enqueueScanJob(libraryId);
-    else if (jobType === 'tag') dispatchTagForLibrary(libraryId);
-    else if (jobType === 'hash') dispatchHashForLibrary(libraryId);
-    else if (jobType === 'cleanup') enqueueCleanupJob();
-    else if (jobType === 'backup') enqueueBackupJob();
+    if (jobType === 'cleanup') return enqueueCleanupJob();
+    if (jobType === 'backup') return enqueueBackupJob();
+    if (libraryId === null) return null;
+    if (jobType === 'scan') return enqueueScanJob(libraryId);
+    return jobType === 'tag' ? dispatchTagForLibrary(libraryId) : enqueueCatchUp('hash', libraryId);
   } catch (err) {
     console.error(`[job-scheduler] failed to dispatch ${jobType} for library ${libraryId}:`, err);
+    return null;
   }
 }
 
@@ -139,12 +140,12 @@ export function dispatchAfterScan(libraryId: number): void {
   if (tagSchedule.mode === 'after-scan') dispatchTagForLibrary(libraryId);
 
   const hashSchedule = resolveSchedule('hash', libraryId);
-  if (hashSchedule.mode === 'after-scan') dispatchHashForLibrary(libraryId);
+  if (hashSchedule.mode === 'after-scan') enqueueCatchUp('hash', libraryId);
 
-  dispatchTranscodeForLibrary(libraryId);
-  dispatchCharactersForLibrary(libraryId);
+  if (videoTranscodeEnabled()) enqueueCatchUp('transcode', libraryId);
+  if (characterDetectionEnabled() && characterModelsReady()) enqueueCatchUp('characters', libraryId);
   enqueueSpriteCatchUp(libraryId);
-  dispatchEmbeddingsForLibrary(libraryId);
+  if (semanticSearchEnabled() && clipModelsReady()) enqueueCatchUp('embeddings', libraryId);
 }
 
 /**
@@ -155,8 +156,14 @@ export function dispatchAfterScan(libraryId: number): void {
  *   - scan  → always fires unless mode is 'off' (which itself means no scan wanted).
  *   - tag/hash on 'after-scan' → chained by dispatchAfterScan when the scan completes.
  *   - tag/hash on 'interval' or triggered directly → fires now.
+ *
+ * Returns how many jobs it started, so the page can say when there was nothing to do.
  */
-export function runAllNow(scope: 'global' | number, jobType?: ScheduleJobType): void {
+export function runAllNow(scope: 'global' | number, jobType?: ScheduleJobType): number {
+  let started = 0;
+  const run = (type: ScheduleJobType, libraryId: number | null) => {
+    if (dispatch(type, libraryId)) started++;
+  };
   const libraryIds =
     scope === 'global'
       ? db.select({ id: schema.libraries.id }).from(schema.libraries).all().map((r) => r.id)
@@ -169,72 +176,68 @@ export function runAllNow(scope: 'global' | number, jobType?: ScheduleJobType): 
       // A scan runs whenever it isn't switched off; tag/hash only on their own interval (on
       // 'after-scan' they ride along with the scan instead).
       if (jobType === type || (type === 'scan' ? mode !== 'off' : mode === 'interval')) {
-        dispatchForLibrary(type, libraryId);
+        run(type, libraryId);
       }
     }
   }
 
-  if (scope !== 'global') return;
+  if (scope !== 'global') return started;
   if (jobType === 'cleanup' || (!jobType && resolveSchedule('cleanup', null).mode === 'interval')) {
-    dispatchForLibrary('cleanup', 0);
+    run('cleanup', null);
   }
   // A backup only runs when asked for by name: "run everything" is about the libraries.
-  if (jobType === 'backup') dispatchForLibrary('backup', 0);
+  if (jobType === 'backup') run('backup', null);
+  return started;
 }
 
+const attempts = new Map<string, number>();
+
 /**
- * Start a backup when the newest one (or the last attempt, so a failing backup is not retried every
- * check) is a full interval old. Keyed to the files on disk rather than to a timer started at boot,
- * so a server restarted more often than the interval still backs up, and once per interval.
+ * Start a scheduled job when its last run (or the last attempt, so a failing job is not retried every
+ * check, nor one that finds nothing to do) is a full interval old. Keyed to what already ran rather than
+ * to a timer started at boot: "every 24 hours" never came round on a computer switched off each night.
  */
-export function checkBackupSchedule(now: number = Date.now()): boolean {
-  const { mode, intervalMinutes } = resolveSchedule('backup', null);
+export function checkSchedule(jobType: ScheduleJobType, libraryId: number | null, now: number = Date.now()): boolean {
+  const { mode, intervalMinutes } = resolveSchedule(jobType, libraryId);
   if (mode !== 'interval' || intervalMinutes <= 0) return false;
-  const newest = listBackups()[0]?.createdAt ?? 0;
-  if (now - Math.max(newest, lastBackupAttempt) < intervalMinutes * 60_000) return false;
-  lastBackupAttempt = now;
-  dispatchForLibrary('backup', 0);
+  const key = `${jobType}:${libraryId}`;
+  if (now - Math.max(lastRun(jobType, libraryId), attempts.get(key) ?? 0) < intervalMinutes * 60_000) return false;
+  attempts.set(key, now);
+  dispatch(jobType, libraryId);
   return true;
 }
 
-function setTimer(jobType: ScheduleJobType, libraryId: number | null, schedule: JobSchedule): void {
-  const key = `${jobType}:${libraryId ?? 0}`;
-  const existing = timers.get(key);
-  if (existing) clearInterval(existing);
-
-  if (schedule.mode !== 'interval' || schedule.intervalMinutes <= 0) {
-    timers.delete(key);
-    return;
-  }
-
-  const ms = schedule.intervalMinutes * 60 * 1000;
-  timers.set(key, setInterval(() => dispatchForLibrary(jobType, libraryId ?? 0), ms));
+function lastRun(jobType: ScheduleJobType, libraryId: number | null): number {
+  // By the files, not the job history: a restored or hand-copied backup counts too.
+  if (jobType === 'backup') return listBackups()[0]?.createdAt ?? 0;
+  const row = db
+    .select({ at: schema.jobs.createdAt })
+    .from(schema.jobs)
+    .where(
+      and(
+        eq(schema.jobs.type, jobType),
+        libraryId === null ? isNull(schema.jobs.libraryId) : eq(schema.jobs.libraryId, libraryId),
+      ),
+    )
+    .orderBy(desc(schema.jobs.id))
+    .limit(1)
+    .get();
+  return row?.at ?? 0;
 }
 
-/**
- * Clear all existing timers, then arm a new one per (jobType, library) whose effective mode is `interval`.
- * Global defaults with mode `interval` apply to every library that inherits via `useGlobal` or has no row.
- */
-export function scheduleAll(): void {
-  for (const timer of timers.values()) clearInterval(timer);
-  timers.clear();
+function checkSchedules(): void {
+  const libraries = db.select({ id: schema.libraries.id }).from(schema.libraries).all();
+  for (const jobType of PER_LIBRARY_TYPES) for (const { id } of libraries) checkSchedule(jobType, id);
+  for (const jobType of GLOBAL_TYPES) checkSchedule(jobType, null);
+}
 
-  const libs = db.select({ id: schema.libraries.id }).from(schema.libraries).all();
-
-  for (const jobType of PER_LIBRARY_TYPES) {
-    for (const lib of libs) {
-      const schedule = resolveSchedule(jobType, lib.id);
-      setTimer(jobType, lib.id, schedule);
+/** Schedules and libraries are read at each check, so a change to either needs nothing re-armed. */
+export function startScheduler(): void {
+  setInterval(() => {
+    try {
+      checkSchedules();
+    } catch (err) {
+      console.error('[job-scheduler] could not check the schedules:', err);
     }
-  }
-
-  setTimer('cleanup', null, resolveSchedule('cleanup', null));
-
-  const backup = resolveSchedule('backup', null);
-  if (backup.mode === 'interval' && backup.intervalMinutes > 0) {
-    const every = Math.min(backup.intervalMinutes * 60_000, BACKUP_CHECK_MS);
-    timers.set('backup:0', setInterval(() => checkBackupSchedule(), every));
-  }
-
-  console.log(`[job-scheduler] initialized ${timers.size} interval timers`);
+  }, CHECK_MS);
 }

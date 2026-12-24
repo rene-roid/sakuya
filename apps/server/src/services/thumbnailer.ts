@@ -6,6 +6,7 @@ import { db, sqlite, schema } from '../db';
 import { enqueueJob, eachWithProgress, FILE_WORKERS, type JobHandle } from './jobQueue';
 import { mediaRowsByIds, type MediaRow } from '../lib/mediaByIds';
 import { run, FFMPEG_PATH } from '../lib/run';
+import { computeDHash } from './perceptualHash';
 import { thumbnailCacheEnabled } from '../lib/settings';
 import { generateSprite } from './videoSprite';
 
@@ -47,6 +48,11 @@ async function generateImageThumbnail(sourcePath: string, dest: string): Promise
 async function generateVideoThumbnail(sourcePath: string, dest: string, durationSeconds: number | null): Promise<void> {
   const seek = durationSeconds && durationSeconds > 1 ? durationSeconds * 0.3 : 0;
   await ffmpegFrameToWebp(sourcePath, dest, seek);
+}
+
+/** An image's perceptual hash. A format sharp can't read (BMP) is hashed from its thumbnail. */
+export function imageHash(sourcePath: string, mediaId: number): Promise<string> {
+  return computeDHash(sourcePath).catch(() => computeDHash(thumbPathFor(mediaId)));
 }
 
 const inFlight = new Map<number, Promise<string>>();
@@ -92,6 +98,8 @@ export function generateThumbnail(
 
 /** Shared worker for both "regenerate everything" and "regenerate this selection". */
 function regenerateJob(label: string, rows: (typeof schema.media.$inferSelect)[], libraryId: number | null = null) {
+  // Keyed on what it covers, so asking twice while the first waits doesn't regenerate everything twice.
+  const key = rows.length ? `thumbnail:${rows.length}:${rows[0].id}:${rows[rows.length - 1].id}` : undefined;
   return enqueueJob('thumbnail', label, async (job: JobHandle) => {
     job.update({ total: rows.length, log: `Regenerating ${rows.length} thumbnails…` });
     let regenerated = 0;
@@ -115,7 +123,7 @@ function regenerateJob(label: string, rows: (typeof schema.media.$inferSelect)[]
       FILE_WORKERS,
     );
     return `Completed. ${regenerated} regenerated${errors ? `, ${errors} errors` : ''}.`;
-  }, libraryId);
+  }, libraryId, key);
 }
 
 export function enqueueBulkThumbnailRegenerate() {

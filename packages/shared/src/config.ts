@@ -315,6 +315,12 @@ export function authPinnedByEnv(env: Env = process.env): string[] {
   return ['SAKUYA_AUTH_ENABLED', 'SAKUYA_AUTH_SECRET'].filter((name) => env[name] !== undefined && env[name] !== '');
 }
 
+/** An env var or old .env asks for a login. loadConfig refuses to start when the file then turns it off. */
+export function loginWantedByEnv(env: Env = process.env): boolean {
+  if (envBool(env.AUTH_ENABLED ?? '') === true) return true;
+  return env.SAKUYA_DOCKER !== '1' && envBool(env.SAKUYA_AUTH_ENABLED ?? '') === true;
+}
+
 /**
  * Rewrite only the "auth" section of the config file, keeping every other key as it is. Settings >
  * Security calls this; editing the file by hand does the same job.
@@ -328,7 +334,9 @@ export function writeAuthConfig(file: string, auth: { enabled: boolean; secret: 
   let mode = 0o600;
   try {
     const text = fs.readFileSync(file, 'utf8');
-    mode = fs.statSync(file).mode & 0o777;
+    // The file a link points at, or the rename below would replace the link.
+    file = fs.realpathSync(file);
+    mode = fs.statSync(file).mode & (auth.secret ? 0o600 : 0o777);
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
@@ -398,7 +406,8 @@ export function loadConfig({ env = process.env, create = false }: LoadOptions = 
     const initial = initialFile(values);
     try {
       // wx: the server and Vite start in parallel; whoever loses the race just reads the winner's file.
-      fs.writeFileSync(file, initial, { flag: 'wx' });
+      // Readable by its owner only: the login password goes in here.
+      fs.writeFileSync(file, initial, { flag: 'wx', mode: 0o600 });
       text = initial;
       created = sources.length
         ? `Created ${file} from your old settings (${sources.join(', ')}). Those are no longer read — ` +
@@ -454,9 +463,7 @@ export function loadConfig({ env = process.env, create = false }: LoadOptions = 
 
   // The one ignored variable that must not just be a warning: someone who turned login on the old
   // way would otherwise upgrade into a server that is silently open.
-  const wantsAuth =
-    envBool(env.AUTH_ENABLED ?? '') === true || (!docker && envBool(env.SAKUYA_AUTH_ENABLED ?? '') === true);
-  if (wantsAuth && !config.auth.enabled) {
+  if (loginWantedByEnv(env) && !config.auth.enabled) {
     throw new ConfigError(
       file,
       'login is enabled in your environment or .env (AUTH_ENABLED=true) but "auth.enabled" is false here. ' +
@@ -465,6 +472,16 @@ export function loadConfig({ env = process.env, create = false }: LoadOptions = 
           ? ' under their old names — use SAKUYA_AUTH_ENABLED / SAKUYA_AUTH_SECRET.'
           : '; set auth.enabled and auth.secret in this file.'),
     );
+  }
+
+  if (!config.auth.enabled) {
+    if (config.auth.secret) warnings.push(`auth.secret is set in ${file} but auth.enabled is false: no password is asked`);
+    // The image has to bind every interface, so there it says nothing about who can reach it.
+    if (!docker && !['127.0.0.1', '::1', 'localhost'].includes(config.server.host)) {
+      warnings.push(
+        `server.host is ${config.server.host} and login is off: anyone on your network can see and delete everything`,
+      );
+    }
   }
 
   return { config, file, docker, created, warnings };

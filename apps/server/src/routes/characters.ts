@@ -9,7 +9,6 @@ import {
   characterStatus,
   detectionCropPath,
   dismissSuggestion,
-  enqueueCharacterJob,
   getCharacter,
   listCharacters,
   mediaDetections,
@@ -19,8 +18,8 @@ import {
   rejectDetection,
   setCharacterCover,
   setCharacterHidden,
-  unscannedMediaIds,
 } from '../services/characters';
+import { catchUpEveryLibrary } from '../services/jobScheduler';
 import { characterModelsReady, enqueueCharacterModelDownload } from '../services/characterModels';
 
 export const charactersRouter = Router();
@@ -46,9 +45,9 @@ charactersRouter.post(
   '/api/characters/run',
   wrap(async (_req, res) => {
     if (!characterModelsReady()) return res.status(409).json({ error: 'Character models not downloaded' });
-    const ids = unscannedMediaIds();
-    if (!ids.length) return res.status(409).json({ error: 'Every file has been scanned for characters' });
-    res.json({ job: enqueueCharacterJob(ids, `Find characters (${ids.length} files)`) });
+    const job = catchUpEveryLibrary('characters');
+    if (!job) return res.status(409).json({ error: 'Every file has been scanned for characters' });
+    res.json({ job });
   }),
 );
 

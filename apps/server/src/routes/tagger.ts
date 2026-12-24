@@ -1,16 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { wrap } from '../lib/http';
-import {
-  taggerStatus,
-  enqueueModelDownload,
-  enqueueTagJob,
-  modelReady,
-  untaggedMediaIds,
-  selectModel,
-  enqueueHashJob,
-  unhashedImageIds,
-} from '../services/tagger';
+import { taggerStatus, enqueueModelDownload, modelReady, selectModel } from '../services/tagger';
+import { catchUpEveryLibrary } from '../services/jobScheduler';
 import { MODEL_REGISTRY } from '../lib/config';
 
 export const taggerRouter = Router();
@@ -43,9 +35,8 @@ taggerRouter.post(
 taggerRouter.post(
   '/api/tagger/hash-all',
   wrap(async (_req, res) => {
-    const ids = unhashedImageIds();
-    if (!ids.length) return res.status(409).json({ error: 'No images need hashing' });
-    const job = enqueueHashJob(ids);
+    const job = catchUpEveryLibrary('hash');
+    if (!job) return res.status(409).json({ error: 'No images need hashing' });
     res.json({ job });
   }),
 );
@@ -65,9 +56,8 @@ taggerRouter.post(
   '/api/tagger/tag-all',
   wrap(async (_req, res) => {
     if (!modelReady()) return res.status(409).json({ error: 'Tagger model not downloaded' });
-    const ids = untaggedMediaIds();
-    if (!ids.length) return res.status(409).json({ error: 'No untagged files' });
-    const job = enqueueTagJob(ids, `AI tag all (${ids.length} files)`);
+    const job = catchUpEveryLibrary('tag');
+    if (!job) return res.status(409).json({ error: 'No untagged files' });
     res.json({ job });
   }),
 );

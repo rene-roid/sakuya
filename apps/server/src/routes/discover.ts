@@ -6,6 +6,7 @@ import type { SQLQueryBindings } from 'bun:sqlite';
 import { rowToMedia, type MediaSqlRow } from '../lib/rowToMedia';
 import { bumpTasteVersion, tasteVersion } from '../lib/tasteVersion';
 import { Diversifier, diversify, folderOf } from '../lib/diversify';
+import { shuffleSql, SHUFFLE_RANGE } from '../lib/sql';
 import { semanticSearchEnabled } from '../lib/settings';
 import { mediaEmbedding, scoreAll, topAfter } from '../services/semantic';
 import { shelfById, shelfDefs, recordVisit, type ShelfDef } from '../lib/discoverShelves';
@@ -135,7 +136,7 @@ function tagModes(): Map<string, DiscoverTagMode> {
  * Hidden items ("Not interested") count against their tags instead of for them, and the user's
  * tag preferences scale the result: boost doubles a tag, "less" halves it, mute zeroes it.
  *
- * Expensive: two aggregates over the whole media_tags table. Go through currentSnapshot() rather
+ * Expensive: two aggregates over the whole media_tags table. Go through currentProfile() rather
  * than calling this directly, so the result is cached between requests.
  */
 function buildProfile(): ProfileTag[] {
@@ -281,7 +282,7 @@ sqlite.exec(`CREATE TEMP TABLE IF NOT EXISTS discover_blocked (
 )`);
 
 function buildSnapshot(): ProfileSnapshot {
-  const profile = buildProfile();
+  const profile = currentProfile();
   const id = nextSnapshotId++;
   const scoring = profile.filter((t) => t.weight > 0);
   // The placeholder keeps one SQL path when nothing has been liked or viewed yet: no item scores,
@@ -326,8 +327,21 @@ function buildSnapshot(): ProfileSnapshot {
   return { id, profile, maxScore: best || 1, blocked, builtAt: Date.now(), version: tasteVersion() };
 }
 
+const isCurrent = (built: { version: number; builtAt: number }) =>
+  built.version === tasteVersion() && Date.now() - built.builtAt < PROFILE_TTL_MS;
+
+let latestProfile: { profile: ProfileTag[]; version: number; builtAt: number } | null = null;
+
+/** The profile without the per-item scores, which only the feed needs and cost most of a rebuild. */
+function currentProfile(): ProfileTag[] {
+  if (!latestProfile || !isCurrent(latestProfile)) {
+    latestProfile = { version: tasteVersion(), builtAt: Date.now(), profile: buildProfile() };
+  }
+  return latestProfile.profile;
+}
+
 function currentSnapshot(): ProfileSnapshot {
-  if (latest && latest.version === tasteVersion() && Date.now() - latest.builtAt < PROFILE_TTL_MS) return latest;
+  if (latest && isCurrent(latest)) return latest;
   latest = buildSnapshot();
   snapshots.set(latest.id, latest);
   // Map iteration is insertion order, so the first key is always the oldest snapshot.
@@ -368,6 +382,7 @@ export function resetDiscoverCache(): void {
   snapshots.clear();
   streams.clear();
   latest = null;
+  latestProfile = null;
   sqlite.exec(`DELETE FROM discover_scores; DELETE FROM discover_blocked;`);
 }
 
@@ -398,7 +413,7 @@ function ranking(snap: ProfileSnapshot, surprise: number, seed: number) {
   // only ever score higher under this rule, and those were opened from pages already served.
   const seen = `(m.last_viewed_at <= ${snap.builtAt} OR (m.last_viewed_at IS NULL AND m.view_count > 0))`;
   const taste = `MIN(COALESCE(s.raw, 0) / ${snap.maxScore}, 1.0) * (CASE WHEN ${seen} THEN ${SEEN_FACTOR} ELSE 1.0 END)`;
-  const random = `((((m.id + ${seed % 2147483647}) * 2654435761) % 2147483647) / 2147483647.0)`;
+  const random = `(${shuffleSql('m.id', seed)} / ${SHUFFLE_RANGE}.0)`;
   return {
     key: `(${1 - surprise} * ${taste} + ${surprise} * ${random})`,
     joins: `LEFT JOIN discover_scores s ON s.snapshot = ${snap.id} AND s.media_id = m.id
@@ -583,6 +598,8 @@ const shelvesQuerySchema = z.object({
 
 export function discoverShelves(input: z.input<typeof shelvesQuerySchema>): DiscoverShelvesResponse {
   const query = shelvesQuerySchema.parse(input);
+  // Before building: it is what moves "last visit" on to the visit before this one.
+  if (query.visit === '1') recordVisit();
   const snap = currentSnapshot();
   const rank = ranking(snap, query.surprise, query.seed);
   // Each item fills one slot on the page: a picture under "because you like rain" isn't repeated
@@ -631,8 +648,6 @@ export function discoverShelves(input: z.input<typeof shelvesQuerySchema>): Disc
       items: mediaInOrder(order, reasons),
     });
   }
-  // After building, so the first open of a new visit still compares against the previous one.
-  if (query.visit === '1') recordVisit();
   return { shelves };
 }
 
@@ -650,17 +665,17 @@ const PANEL_RELATED = 6;
 discoverRouter.get(
   '/api/discover/profile',
   wrap(async (_req, res) => {
-    const snap = currentSnapshot();
+    const profile = currentProfile();
     // By engagement alone, so a chip stays where it is while it's clicked through boost and mute.
     const byBase = (a: ProfileTag, b: ProfileTag) => b.base - a.base || a.tagId - b.tagId;
-    const direct = snap.profile.filter((t) => !t.related).sort(byBase);
-    const related = snap.profile.filter((t) => t.related).sort(byBase);
+    const direct = profile.filter((t) => !t.related).sort(byBase);
+    const related = profile.filter((t) => t.related).sort(byBase);
     const top = Math.max(...direct.map((t) => t.base), 0) || 1;
     const shown = [...direct.slice(0, PANEL_TAGS), ...related.slice(0, PANEL_RELATED)];
     // A tag the user set a preference on stays listed even once it falls out of the top, so the
     // preference can always be taken back.
     const listed = new Set(shown.map((t) => t.name));
-    const byName = new Map(snap.profile.map((t) => [t.name, t]));
+    const byName = new Map(profile.map((t) => [t.name, t]));
     const extra = [...tagModes().keys()].filter((name) => !listed.has(name));
     const names = [...shown.map((t) => t.name), ...extra];
     const info = new Map(

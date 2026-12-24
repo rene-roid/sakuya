@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
+import { loginWantedByEnv } from '@sakuya/shared/config';
 import { CONFIG } from '../lib/config';
 import { timingSafeEqual, isAuthed, requireAuth, setAuthCookie, clearAuthCookie } from '../lib/auth';
 import { MAX_PASSWORD_LENGTH, authSettings, saveAuth } from '../lib/authConfig';
@@ -10,16 +11,20 @@ export const authRouter = Router();
 const loginLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
   limit: 5,
+  // Signing in on a fifth device isn't guessing.
+  skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many attempts, please try again later' },
 });
 
-// Only wrong current passwords count: someone who changes it twice in a row isn't guessing.
+// Only wrong current passwords count: someone who changes it twice in a row isn't guessing, nor is
+// someone whose config file can't be written.
 const passwordLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
   limit: 5,
   skipSuccessfulRequests: true,
+  requestWasSuccessful: (_req, res) => res.statusCode !== 403,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many attempts, please try again later' },
@@ -105,6 +110,14 @@ authRouter.post('/api/auth/password', requireAuth, passwordLimiter, (req, res) =
 authRouter.post('/api/auth/disable', requireAuth, passwordLimiter, (req, res) => {
   if (!CONFIG.auth.enabled) {
     res.json(authSettings());
+    return;
+  }
+  if (loginWantedByEnv()) {
+    res.status(409).json({
+      error:
+        'AUTH_ENABLED=true is still set in your environment or in an old .env, and with it Sakuya refuses to start ' +
+        'without a login. Remove it, restart Sakuya, and turn login off then.',
+    });
     return;
   }
   // The password is cleared rather than kept: no reason to leave it in the file once it's unused.

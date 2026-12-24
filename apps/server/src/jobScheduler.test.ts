@@ -10,7 +10,7 @@ import { useTestConfig } from './testConfig';
 const dataDir = useTestConfig('scheduler');
 
 const { db, schema } = await import('./db');
-const { resolveSchedule, dispatchAfterScan, runAllNow } = await import('./services/jobScheduler');
+const { resolveSchedule, dispatchAfterScan, runAllNow, checkSchedule } = await import('./services/jobScheduler');
 const { enqueueScanJob } = await import('./services/scanner');
 const { setSetting } = await import('./lib/settings');
 
@@ -194,4 +194,31 @@ describe('runAllNow', () => {
     expect(jobsOf(lib.id, 'scan')).toHaveLength(1);
     expect(unhashed(lib.id)).toBe(0); // hashed by the scan's after-scan follow-up
   });
+
+  test('says how many jobs it started, so the page can say when there was nothing to do', async () => {
+    const { lib, addUnhashed } = library('run-now-count');
+    expect(runAllNow(lib.id, 'hash')).toBe(0);
+    await addUnhashed();
+    expect(runAllNow(lib.id, 'hash')).toBe(1);
+    await settle(lib.id);
+  });
+});
+
+test('an interval counts from the last run, whenever the server was started', async () => {
+  const { lib } = library('interval');
+  const HOUR = 3_600_000;
+  schedule('scan', lib.id, 'interval'); // every 60 minutes
+  const now = Date.now();
+  expect(checkSchedule('scan', lib.id, now)).toBe(true); // never ran
+  await settle(lib.id);
+  expect(checkSchedule('scan', lib.id, now + HOUR / 2)).toBe(false);
+  // Run by hand in between: the hour starts again from there.
+  db.insert(schema.jobs)
+    .values({ type: 'scan', label: 'by hand', libraryId: lib.id, status: 'done', createdAt: now + HOUR / 2, updatedAt: 0 })
+    .run();
+  expect(checkSchedule('scan', lib.id, now + HOUR)).toBe(false);
+  expect(checkSchedule('scan', lib.id, now + 2 * HOUR)).toBe(true);
+  await settle(lib.id);
+  schedule('scan', lib.id, 'off');
+  expect(checkSchedule('scan', lib.id, now + 9 * HOUR)).toBe(false);
 });

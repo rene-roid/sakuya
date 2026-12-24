@@ -329,6 +329,14 @@ export function addSibling(fromName: string, toName: string, category: TagCatego
       if (hasImplicationCycle()) {
         throw httpError(400, `Merging "${fromName}" into "${toName}" would make their implications loop`);
       }
+      // Discover's boost, less or mute on the alias, unless the target has its own.
+      const [fromTag, toTag] = [tagName(from), tagName(to)];
+      sqlite.query('UPDATE OR IGNORE tag_preferences SET tag = ? WHERE tag = ?').run(toTag, fromTag);
+      sqlite.query('DELETE FROM tag_preferences WHERE tag = ?').run(fromTag);
+      // The alias no longer shows anywhere, so a label it keeps would only block others from using it.
+      const label = (tagInfoStmt.get(from) as TagInfo).displayName;
+      sqlite.query('UPDATE tags SET display_name = NULL WHERE id = ?').run(from);
+      sqlite.query('UPDATE tags SET display_name = COALESCE(display_name, ?) WHERE id = ?').run(label, to);
       sqlite.query('UPDATE tag_siblings SET to_tag_id = ? WHERE to_tag_id = ?').run(to, from);
       sqlite
         .query('INSERT INTO tag_siblings (from_tag_id, to_tag_id, created_at) VALUES (?, ?, ?)')

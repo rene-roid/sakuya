@@ -9,7 +9,7 @@ const dataDir = useTestConfig('downloader');
 
 const { db, sqlite, schema } = await import('./db');
 const { setSetting } = await import('./lib/settings');
-const { enqueueBatch, pauseItem, removeItem } = await import('./services/downloader');
+const { enqueueBatch, pauseItem, redoItem, removeItem } = await import('./services/downloader');
 const { restoreFromTrash } = await import('./services/trash');
 const { startConsoleSession, stopConsoleSession, getConsoleStatus } = await import('./services/consoleSession');
 
@@ -175,4 +175,36 @@ echo "$out"
     fs.chmodSync(locked, 0o755);
   }
   expect(fs.readdirSync(locked).sort()).toEqual(['b.png', 'b.png.json']);
+});
+
+test('an address the system refuses to pass on fails its own item, and the queue goes on', async () => {
+  const fake = fakeGalleryDl('gallery-dl-refused');
+  setSetting('gallery_dl_path', fake.bin);
+  const urls = [`https://example.com/${'a'.repeat(200_000)}`, 'https://example.com/next'];
+  const { items } = enqueueBatch({ libraryId: library.id, folderPath: target, urls });
+  while (items.some((item) => ['queued', 'running'].includes(statusOf(item.id)))) await Bun.sleep(20);
+  expect(items.map((item) => statusOf(item.id))).toEqual(['error', 'done']);
+});
+
+test('downloading again keeps the list of files the item already saved', async () => {
+  const folder = path.join(dataDir, 'redo');
+  fs.mkdirSync(folder);
+  const bin = path.join(dataDir, 'gallery-dl-redo');
+  // Only the first run saves anything; the second finds it on disk and prints "# <path>".
+  fs.writeFileSync(
+    bin,
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then echo 1.0.0; exit 0; fi
+if [ -f '${folder}/x.png' ]; then echo '# ${folder}/x.png'; else echo x > '${folder}/x.png'; echo '${folder}/x.png'; fi
+`,
+    { mode: 0o755 },
+  );
+  setSetting('gallery_dl_path', bin);
+  const [item] = enqueueBatch({ libraryId: library.id, folderPath: folder, urls: ['https://example.com/redo'] }).items;
+  const files = () => db.select().from(schema.downloadFiles).where(eq(schema.downloadFiles.itemId, item.id)).all();
+  while (statusOf(item.id) !== 'done') await Bun.sleep(20);
+  redoItem(item.id);
+  while (statusOf(item.id) !== 'done') await Bun.sleep(20);
+  expect(files().map((f) => path.basename(f.path))).toEqual(['x.png']);
+  expect(db.select().from(schema.downloadItems).where(eq(schema.downloadItems.id, item.id)).get()!.filesDownloaded).toBe(1);
 });

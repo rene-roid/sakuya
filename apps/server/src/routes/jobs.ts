@@ -43,7 +43,7 @@ jobsRouter.post(
       })
       .parse(req.body);
 
-    runAllNow(body.scope === 'global' ? 'global' : body.scope.libraryId, body.jobType);
-    res.json({ ok: true });
+    const started = runAllNow(body.scope === 'global' ? 'global' : body.scope.libraryId, body.jobType);
+    res.json({ ok: true, started });
   }),
 );

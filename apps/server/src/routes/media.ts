@@ -20,6 +20,7 @@ import {
 import { trashMedia } from '../services/trash';
 import { canonicalTagNames, linkTag, recomputeImplied, resolveSibling, siblingTargetName } from '../services/tagRelations';
 import { rowToMedia, countMedia, MEDIA_SELECT, type MediaSqlRow } from '../lib/rowToMedia';
+import { likeContains, shuffleSql } from '../lib/sql';
 import { mediaRowsByIds, chunkIds, type MediaRow } from '../lib/mediaByIds';
 import { bumpTasteVersion } from '../lib/tasteVersion';
 import { thumbnailCacheEnabled } from '../lib/settings';
@@ -90,8 +91,8 @@ function pathIndexed(filePath: string): boolean {
  *
  * Each term is quoted so the user can't inject FTS5 operators (a bare `AND`, `*` or `:` would
  * otherwise be parsed as syntax and could throw, turning a search box keystroke into a 500), and
- * suffixed with `*` for prefix matching. Terms are ANDed, matching the previous behaviour of
- * repeated ?q= params.
+ * suffixed with `*` for prefix matching. Words are ANDed in any order, across the name and the tags;
+ * "quoted words" have to sit next to each other.
  *
  * This is prefix matching, not substring matching: searching "aku" no longer finds "sakuya". That
  * is a deliberate trade for an indexable search — on the live library it took a query from ~55ms
@@ -99,14 +100,23 @@ function pathIndexed(filePath: string): boolean {
  * to nothing (pure punctuation) match nothing rather than erroring.
  */
 function ftsMatchExpr(terms: string[], aliasTarget: (name: string) => string | null): string {
-  const quote = (term: string) => `"${term.replace(/"/g, '""')}"`;
+  const quote = (text: string) => `"${text.replace(/"/g, '""')}"`;
   return terms
     .map((term) => {
+      const words = (term.match(/"[^"]+"|\S+/g) ?? []).map((w) => w.replace(/^"(.+)"$/, '$1'));
+      const spoken = words.filter((w) => /[\p{L}\p{N}]/u.test(w));
+      const all = (spoken.length ? spoken : [term]).map((w) => `${quote(w)}*`).join(' AND ');
       const target = aliasTarget(normalizeTagName(term));
-      return target ? `(${quote(term)}* OR ${quote(target)})` : `${quote(term)}*`;
+      return target ? `((${all}) OR ${quote(target)})` : `(${all})`;
     })
     .join(' AND ');
 }
+
+/**
+ * Chinese and Japanese put no spaces between words, so the index holds a whole run of them as one
+ * word and only finds its beginning. Terms in those scripts are looked for anywhere in the text instead.
+ */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
 interface MediaFilter {
   conds: string[];
@@ -145,9 +155,16 @@ function buildMediaFilter(query: MediaFilterQuery): MediaFilter {
   const qTerms = (Array.isArray(query.q) ? query.q : query.q ? [query.q] : [])
     .map((t) => t.trim())
     .filter(Boolean);
-  if (qTerms.length) {
+  const spaced = qTerms.filter((t) => !UNSPACED.test(t));
+  if (spaced.length) {
     conds.push('m.id IN (SELECT rowid FROM media_fts WHERE media_fts MATCH ?)');
-    params.push(ftsMatchExpr(qTerms, siblingTargetName));
+    params.push(ftsMatchExpr(spaced, siblingTargetName));
+  }
+  for (const word of qTerms.filter((t) => UNSPACED.test(t)).flatMap((t) => t.split(/\s+/))) {
+    const inText = `path LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\'`;
+    const target = siblingTargetName(normalizeTagName(word));
+    conds.push(`m.id IN (SELECT rowid FROM media_fts WHERE ${inText}${target ? ' OR tags LIKE ?' : ''})`);
+    params.push(likeContains(word), likeContains(word), ...(target ? [`%${target}%`] : []));
   }
   if (tagNames.length) {
     const withTag = 'SELECT media_id FROM media_tags WHERE tag_id = (SELECT id FROM tags WHERE name = ?)';
@@ -159,13 +176,12 @@ function buildMediaFilter(query: MediaFilterQuery): MediaFilter {
 
 /** Deterministic sort key per mode; random uses a seeded hash so pagination stays stable. */
 function sortKeyExpr(query: MediaFilterQuery): string {
-  const seed = query.seed % 2147483647;
   return query.sort === 'name'
     ? 'lower(m.filename)'
     : query.sort === 'size'
       ? 'm.size_bytes'
       : query.sort === 'random'
-        ? `(((m.id + ${seed}) * 2654435761) % 2147483647)`
+        ? shuffleSql('m.id', query.seed)
         : 'm.created_at';
 }
 

@@ -29,7 +29,7 @@ function addMedia(filename: string, tagNames: string[] = []) {
       libraryId: library.id,
       source: 'folder',
       path: filePath,
-      filename,
+      filename: path.basename(filename),
       type: 'image',
       sizeBytes: 1,
       createdAt: Date.now(),
@@ -202,5 +202,46 @@ describe('tag display names', () => {
     expect((await patch('uraraka_ochako', { displayName: null })).status).toBe(200);
     expect(await json('/api/tags?q=zero')).toEqual([]);
     expect((await patch('no_such_tag', { displayName: 'x' })).status).toBe(404);
+  });
+});
+
+describe('words, scripts and folders', () => {
+  const tokyo = addMedia('東京タワー夜景.png', ['砂漠']);
+
+  test('words match in any order, across the name and the tags', async () => {
+    expect(idsOf(await json('/api/media?q=izayoi%20sakuya'))).toEqual([sakuya.id]);
+    expect(idsOf(await json('/api/media?q=sakuya%20maid'))).toEqual([sakuya.id]);
+    expect(idsOf(await json('/api/media?q=sakuya%20vampire'))).toEqual([]);
+    // Quoted, they have to sit together.
+    expect(idsOf(await json(`/api/media?q=${encodeURIComponent('"sakuya izayoi"')}`))).toEqual([sakuya.id]);
+    expect(idsOf(await json(`/api/media?q=${encodeURIComponent('"izayoi sakuya"')}`))).toEqual([]);
+  });
+
+  test('Chinese and Japanese are found in the middle of a name', async () => {
+    for (const q of ['東京', 'タワー', '夜景', '砂漠', '夜景 東京']) {
+      expect(idsOf(await json(`/api/media?q=${encodeURIComponent(q)}`))).toEqual([tokyo.id]);
+    }
+    expect(idsOf(await json(`/api/media?q=${encodeURIComponent('大阪')}`))).toEqual([]);
+  });
+
+  test('the folders above a library folder are not searched, the ones inside are', async () => {
+    const root = path.join(MEDIA_DIR, 'secretparent', 'holiday');
+    fs.mkdirSync(path.join(root, 'beach'), { recursive: true });
+    db.insert(schema.folders).values({ libraryId: library.id, path: root, createdAt: Date.now() }).run();
+    const inside = addMedia('secretparent/holiday/beach/one.png');
+    expect(idsOf(await json('/api/media?q=beach'))).toEqual([inside.id]);
+    expect(idsOf(await json('/api/media?q=holiday'))).toEqual([inside.id]);
+    expect(idsOf(await json('/api/media?q=secretparent'))).toEqual([]);
+  });
+
+  test('two shuffles of the same library differ in more than where they start', async () => {
+    const order = async (seed: number) =>
+      (await json(`/api/media?sort=random&seed=${seed}&limit=100`)).items.map((m: { id: number }) => m.id) as number[];
+    for (let i = 0; i < 30; i++) addMedia(`shuffle-${i}.png`);
+    const [a, b] = [await order(1), await order(2)];
+    expect(a).toEqual(await order(1));
+    const next = (ids: number[]) => new Map(ids.map((id, i) => [id, ids[(i + 1) % ids.length]]));
+    const [after, other] = [next(a), next(b)];
+    expect(a.filter((id) => after.get(id) === other.get(id)).length).toBeLessThan(a.length / 2);
   });
 });

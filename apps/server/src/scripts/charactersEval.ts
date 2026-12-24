@@ -118,18 +118,23 @@ function fromDb(file: string): Det[] {
 }
 
 /** The job's order: detections arrive media by media and are clustered every 25. */
-function replay(dets: Det[], eps: number, assignThreshold: number, mergeLimit: number): Map<number, number | null> {
+async function replay(
+  dets: Det[],
+  eps: number,
+  assignThreshold: number,
+  mergeLimit: number,
+): Promise<Map<number, number | null>> {
   const diff = (c: number) => Math.min(1, Math.max(0, DEFAULT_CCIP_PARAMS.diffA - DEFAULT_CCIP_PARAMS.diffB * c));
   const params = { eps, assignThreshold, mergeLimit, minSamples: DEFAULT_CCIP_PARAMS.minSamples, diff };
   const label = new Map<number, number | null>();
   let nextCharacter = 1;
   let pending: number[] = [];
-  const flush = () => {
+  const flush = async () => {
     if (!pending.length) return;
     const nodes = dets
       .filter((d) => label.has(d.id))
       .map((d) => ({ id: d.id, vec: d.vec, characterId: label.get(d.id)! }));
-    const result = clusterIncrementally(nodes, new Set(pending), params);
+    const result = await clusterIncrementally(nodes, new Set(pending), params);
     for (const [id, character] of result.assigned) label.set(id, character);
     for (const group of result.created) {
       const character = nextCharacter++;
@@ -140,9 +145,9 @@ function replay(dets: Det[], eps: number, assignThreshold: number, mergeLimit: n
   for (const d of dets) {
     label.set(d.id, null);
     pending.push(d.id);
-    if (pending.length >= 25) flush();
+    if (pending.length >= 25) await flush();
   }
-  flush();
+  await flush();
   return label;
 }
 
@@ -193,7 +198,7 @@ const mergeList = args.merge.split(',').map(Number);
 let first = true;
 for (const eps of epsList) {
   for (const [assign, merge] of (assignList.length ? assignList : [eps]).flatMap((a) => mergeList.map((m) => [a, m]))) {
-    const label = replay(dets, eps, assign, merge);
+    const label = await replay(dets, eps, assign, merge);
     const clusters = new Map<number, Det[]>();
     let noise = 0;
     for (const d of dets) {

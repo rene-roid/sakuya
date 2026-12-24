@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { sqlite } from '../db';
 import { CHARACTER_CROPS_DIR } from '../lib/config';
 import { normalize, packFloat16, unpackFloat16 } from '../lib/vectors';
-import { clusterIncrementally, type ClusterParams } from '../lib/characterClusters';
+import { clusterIncrementally, type ClusterNode, type ClusterParams } from '../lib/characterClusters';
 import { MEDIA_SELECT, rowToMedia, type MediaSqlRow } from '../lib/rowToMedia';
 import { normalizeTagName } from '@sakuya/shared';
 import type {
@@ -22,7 +22,7 @@ import type {
 import { characterDetectionEnabled } from '../lib/settings';
 import { thumbPathFor } from './thumbnailer';
 import { refreshUsageCounts, upsertTag } from './tagger';
-import { enqueueJob, eachWithProgress, type JobHandle } from './jobQueue';
+import { eachWithProgress, type JobHandle } from './jobQueue';
 import {
   characterModelBytes,
   characterModelsDownloading,
@@ -153,26 +153,44 @@ async function scanOne(mediaId: number, params: CcipParams): Promise<number[]> {
 /**
  * Place new detections: each joins the character one of its close neighbours belongs to, and
  * linked groups of unplaced detections become new unnamed characters. Named characters' tags are
- * linked to the media their new detections are on.
+ * linked to the media their new detections are on. `vectors` keeps decoded embeddings between the calls
+ * of one job, so only the new ones are read each time.
  */
-export function clusterDetections(newIds: number[], params: ClusterParams): { assigned: number; created: number } {
+export async function clusterDetections(
+  newIds: number[],
+  params: ClusterParams,
+  vectors: Map<number, Float32Array> = new Map(),
+): Promise<{ assigned: number; created: number }> {
   if (!newIds.length) return { assigned: 0, created: 0 };
   const rows = sqlite
-    .query(`SELECT id, embedding, character_id FROM character_detections WHERE assignment != 'rejected'`)
-    .all() as { id: number; embedding: Uint8Array; character_id: number | null }[];
-  const nodes = rows.map((r) => ({
-    id: r.id,
-    vec: normalize(unpackFloat16(r.embedding)),
-    characterId: r.character_id,
-  }));
-  const result = clusterIncrementally(nodes, new Set(newIds), params);
+    .query(`SELECT id, character_id FROM character_detections WHERE assignment != 'rejected'`)
+    .all() as { id: number; character_id: number | null }[];
+  const embedding = sqlite.query('SELECT embedding FROM character_detections WHERE id = ?');
+  const nodes: ClusterNode[] = [];
+  let decoded = 0;
+  for (const r of rows) {
+    let vec = vectors.get(r.id);
+    if (!vec) {
+      const stored = embedding.get(r.id) as { embedding: Uint8Array } | null;
+      if (!stored) continue; // its media went away during one of the pauses below
+      vec = normalize(unpackFloat16(stored.embedding));
+      vectors.set(r.id, vec);
+      if (++decoded % 1000 === 0) await Bun.sleep(0);
+    }
+    nodes.push({ id: r.id, vec, characterId: r.character_id });
+  }
+  const result = await clusterIncrementally(nodes, new Set(newIds), params);
 
   const touched = new Set<number>();
   sqlite.transaction(() => {
     const assign = sqlite.prepare(
-      `UPDATE character_detections SET character_id = ?, assignment = 'auto' WHERE id = ? AND character_id IS NULL`,
+      `UPDATE character_detections SET character_id = ?, assignment = 'auto'
+       WHERE id = ? AND character_id IS NULL AND assignment != 'rejected'`,
     );
+    const exists = sqlite.prepare('SELECT 1 FROM characters WHERE id = ?');
     for (const [detectionId, characterId] of result.assigned) {
+      // Merged or deleted while this was comparing.
+      if (!exists.get(characterId)) continue;
       assign.run(characterId, detectionId);
       touched.add(characterId);
     }
@@ -231,10 +249,6 @@ function unlinkCharacterTag(tagId: number): void {
 
 // --- The job --------------------------------------------------------------------------------
 
-export function enqueueCharacterJob(mediaIds: number[], label: string, libraryId: number | null = null) {
-  return enqueueJob('characters', label, (job) => runCharacterJob(job, mediaIds), libraryId);
-}
-
 export async function runCharacterJob(job: JobHandle, mediaIds: number[]): Promise<string> {
   if (!characterModelsReady()) {
     throw new Error('Character models are not downloaded. Download them in Settings > AI Tagging first.');
@@ -243,6 +257,15 @@ export async function runCharacterJob(job: JobHandle, mediaIds: number[]): Promi
   const cluster = clusterParams(params);
   job.update({ total: mediaIds.length, log: `Looking for characters in ${mediaIds.length} files…` });
   let pending: number[] = [];
+  const vectors = new Map<number, Float32Array>();
+  // One pass at a time: a second one starting during the first's pauses would not see its new characters.
+  let clustering: Promise<unknown> = Promise.resolve();
+  const place = () => {
+    const batch = pending;
+    pending = [];
+    clustering = clustering.then(() => clusterDetections(batch, cluster, vectors));
+    return clustering;
+  };
   let found = 0;
   let empty = 0;
   const errors = await eachWithProgress(
@@ -255,13 +278,10 @@ export async function runCharacterJob(job: JobHandle, mediaIds: number[]): Promi
       found += ids.length;
       if (!ids.length) empty++;
       pending.push(...ids);
-      if (pending.length >= CLUSTER_EVERY) {
-        clusterDetections(pending, cluster);
-        pending = [];
-      }
+      if (pending.length >= CLUSTER_EVERY) await place();
     },
   );
-  clusterDetections(pending, cluster);
+  await place();
   pruneEmptyCharacters();
   const scanned = mediaIds.length - errors;
   return `Completed. ${scanned} files scanned, ${found} characters found, ${empty} files with none${

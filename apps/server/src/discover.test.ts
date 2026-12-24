@@ -551,7 +551,9 @@ describe('shelves', () => {
 
     // Back after an hour: the previous visit is what "new" is measured from.
     sqlite.query(`UPDATE settings SET value = ? WHERE key = 'discover_visit_at'`).run(String(NOW - 3_600_000));
-    await shelves('visit=1');
+    // Already in this answer: measured after building it, "New since last time" was one visit late.
+    const added = [1, 2, 3].map((i) => add(`since${i}`, ['plain'], { createdAt: NOW - 1000 }));
+    expect(shelfIds(await shelves('visit=1')).new).toEqual(desc(added));
     expect(setting('discover_last_visit')).toBe(String(NOW - 3_600_000));
   });
 });

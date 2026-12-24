@@ -13,7 +13,7 @@ import { sidecarOnDisk } from './sidecar';
 import { chunkIds } from '../lib/mediaByIds';
 import { parseShellArgs } from '../lib/shellArgs';
 import { isUnder } from '../lib/paths';
-import { FFMPEG_PATH } from '../lib/run';
+import { FFMPEG_PATH, track } from '../lib/run';
 import type { BulkFailure, DownloadBatchWithItems, DownloadLogLine } from '@sakuya/shared';
 
 // Directory holding the bundled ffmpeg binary, prepended to the gallery-dl subprocess's
@@ -81,6 +81,9 @@ function handleStdoutLine(itemId: number, folderPath: string, rawLine: string) {
   } catch {
     return;
   }
+  // A redo writes over files the item already lists.
+  const listed = and(eq(schema.downloadFiles.itemId, itemId), eq(schema.downloadFiles.path, resolved));
+  if (db.select().from(schema.downloadFiles).where(listed).get()) return;
   db.insert(schema.downloadFiles).values({ itemId, path: resolved }).run();
   const row = getItem(itemId);
   if (row) patchItem(itemId, { filesDownloaded: row.filesDownloaded + 1 });
@@ -122,10 +125,19 @@ function pump() {
   while (running < concurrency && queue.length > 0) {
     const itemId = queue.shift()!;
     running++;
-    runOne(itemId).finally(() => {
-      running--;
-      pump();
-    });
+    runOne(itemId)
+      .catch((err: Error) => {
+        // spawn() itself throws for an argument the system refuses, such as a pasted data: URL.
+        console.error(`[downloader] item ${itemId} could not start:`, err);
+        const item = getItem(itemId);
+        if (!item) return;
+        patchItem(itemId, { status: 'error', pid: null, errorMessage: err.message });
+        maybeCompleteBatch(item.batchId);
+      })
+      .finally(() => {
+        running--;
+        pump();
+      });
   }
 }
 
@@ -183,8 +195,9 @@ async function runOne(itemId: number): Promise<void> {
 
   await new Promise<void>((resolve) => {
     const env = ffmpegDir ? { ...process.env, PATH: `${ffmpegDir}${path.delimiter}${process.env.PATH ?? ''}` } : process.env;
-    const child = spawn(galleryDlPath, args, { cwd: batch.folderPath, stdio: ['ignore', 'pipe', 'pipe'], env });
-    runningProcs.set(itemId, { child, killIntent: null });
+    const child = track(spawn(galleryDlPath, args, { cwd: batch.folderPath, stdio: ['ignore', 'pipe', 'pipe'], env }));
+    const entry: RunningEntry = { child, killIntent: null };
+    runningProcs.set(itemId, entry);
     patchItem(itemId, { pid: child.pid ?? null });
 
     let lastStderrLine = '';
@@ -204,9 +217,11 @@ async function runOne(itemId: number): Promise<void> {
       lastStderrLine = err.message;
     });
     child.on('close', (code) => {
-      const entry = runningProcs.get(itemId);
+      // A paused process can close after the item was resumed: the item belongs to the new one now.
+      const current = runningProcs.get(itemId);
+      if (current && current !== entry) return resolve();
       runningProcs.delete(itemId);
-      const killIntent = entry?.killIntent ?? null;
+      const { killIntent } = entry;
 
       let terminal = false;
       if (killIntent === 'pause') {
@@ -308,8 +323,9 @@ export function resumeItem(id: number): void {
 export function redoItem(id: number): void {
   const item = getItemOrThrow(id);
   if (item.status === 'running' || item.status === 'queued') return;
-  db.delete(schema.downloadFiles).where(eq(schema.downloadFiles.itemId, id)).run();
-  patchItem(id, { status: 'queued', errorMessage: null, filesDownloaded: 0 });
+  // The file list stays: gallery-dl skips what is already on disk, and removing the item with its
+  // files has to find them.
+  patchItem(id, { status: 'queued', errorMessage: null });
   queue.push(id);
   pump();
 }
@@ -391,6 +407,10 @@ export async function removeItem(id: number, opts: { deleteFiles: boolean }): Pr
   db.delete(schema.downloadLogs).where(eq(schema.downloadLogs.itemId, id)).run();
   db.delete(schema.downloadItems).where(eq(schema.downloadItems.id, id)).run();
   downloaderEvents.emit('removed', { id, batchId: item.batchId });
+  // The last unfinished item of a batch leaving completes it, so what it did download gets scanned.
+  if (item.status === 'queued' || item.status === 'paused' || item.status === 'running') {
+    maybeCompleteBatch(item.batchId);
+  }
   return result;
 }
 
@@ -405,7 +425,13 @@ export function resolveLibraryForPath(inputPath: string): number | null {
   return owner?.libraryId ?? null;
 }
 
-// Requeue items left 'queued' by a server restart (see db/index.ts migration).
-const pending = db.select({ id: schema.downloadItems.id }).from(schema.downloadItems).where(eq(schema.downloadItems.status, 'queued')).all();
-for (const row of pending) queue.push(row.id);
-queueMicrotask(pump);
+/** Requeue items left 'queued' by a server restart (see resetInterrupted in db/index.ts). */
+export function resumeDownloads(): void {
+  const pending = db
+    .select({ id: schema.downloadItems.id })
+    .from(schema.downloadItems)
+    .where(eq(schema.downloadItems.status, 'queued'))
+    .all();
+  for (const row of pending) queue.push(row.id);
+  pump();
+}

@@ -69,10 +69,11 @@ export function formFiles(form: Awaited<ReturnType<typeof readFormData>>, field:
  * multipart header, so a crafted request can send `../../x` and write outside the target folder.
  */
 export function sanitizeFilename(name: string): string {
-  return path
-    .basename(name)
-    .replace(/[^\w.\-()[\] ]+/g, '_')
-    .slice(-120);
+  // Letters and digits of any script: "東京.png" used to be stored, and searched, as "_.png".
+  let safe = path.basename(name).replace(/[^\p{L}\p{N}\p{M}_.\-()[\] ]+/gu, '_');
+  // Filesystems stop at 255 bytes, a CJK letter takes three, and callers put a prefix in front.
+  while (Buffer.byteLength(safe) > 180) safe = safe.replace(/^./su, '');
+  return safe;
 }
 
 /**

@@ -9,7 +9,9 @@ import { useTestConfig } from './testConfig';
 // in-process through the job queue.
 const dataDir = useTestConfig('scan');
 
-const { db, schema } = await import('./db');
+const { db, sqlite, schema } = await import('./db');
+const { run, FFMPEG_PATH } = await import('./lib/run');
+(await import('sharp')).default.cache(false); // as index.ts does
 const { enqueueScanJob } = await import('./services/scanner');
 const { jobEvents } = await import('./services/jobQueue');
 const { removeMediaRows } = await import('./services/mediaRemoval');
@@ -182,7 +184,7 @@ test('scans of one library never run at the same time', async () => {
  * Scan a fresh library, running `remove` (what the delete-library or
  * detach-folder route does) when the first files are indexed, while the scan is mid-way.
  */
-async function scanWhileRemoving(name: string, remove: (libraryId: number, folderId: number) => void) {
+async function scanWhileRemoving(name: string, remove: (libraryId: number, folderId: number) => Promise<void>) {
   const dir = path.join(dataDir, name);
   fs.mkdirSync(dir);
   const files = 24;
@@ -199,11 +201,12 @@ async function scanWhileRemoving(name: string, remove: (libraryId: number, folde
     .get();
   const job = enqueueScanJob(library.id);
   let removedAt = files;
+  let removing: Promise<void> | undefined;
   const onJob = (row: { id: number; progress: number }) => {
     if (row.id !== job.id || row.progress < 1) return;
     removedAt = row.progress;
     jobEvents.off('job', onJob);
-    remove(library.id, attached.id);
+    removing = remove(library.id, attached.id);
   };
   jobEvents.on('job', onJob);
   for (;;) {
@@ -211,6 +214,7 @@ async function scanWhileRemoving(name: string, remove: (libraryId: number, folde
     if (row.status === 'done' || row.status === 'error') break;
     await Bun.sleep(10);
   }
+  await removing;
   expect(removedAt).toBeLessThan(files);
   return db.select().from(schema.media).where(eq(schema.media.libraryId, library.id)).all().length;
 }
@@ -219,17 +223,17 @@ const indexedIn = (libraryId: number) =>
   db.select({ id: schema.media.id }).from(schema.media).where(eq(schema.media.libraryId, libraryId)).all();
 
 test('a folder detached mid-scan gets no rows back from that scan', async () => {
-  const left = await scanWhileRemoving('detached-mid-scan', (libraryId, folderId) => {
-    removeMediaRows(indexedIn(libraryId).map((m) => m.id));
+  const left = await scanWhileRemoving('detached-mid-scan', async (libraryId, folderId) => {
     db.delete(schema.folders).where(eq(schema.folders.id, folderId)).run();
+    await removeMediaRows(indexedIn(libraryId).map((m) => m.id));
   });
   expect(left).toBe(0);
 });
 
 test('a library deleted mid-scan gets no rows back from that scan', async () => {
-  const left = await scanWhileRemoving('deleted-mid-scan', (libraryId) => {
-    removeMediaRows(indexedIn(libraryId).map((m) => m.id));
+  const left = await scanWhileRemoving('deleted-mid-scan', async (libraryId) => {
     db.delete(schema.folders).where(eq(schema.folders.libraryId, libraryId)).run();
+    await removeMediaRows(indexedIn(libraryId).map((m) => m.id));
     db.delete(schema.libraries).where(eq(schema.libraries.id, libraryId)).run();
   });
   expect(left).toBe(0);
@@ -259,4 +263,93 @@ test('files indexed side by side keep the order the folder lists them in', async
     .all();
   expect(added.map((row) => row.filename)).toEqual(fs.readdirSync(dir));
   expect((await scan(ordered.id)).log).toContain('0 indexed, 16 unchanged, 0 removed');
+});
+
+const rowsIn = (libraryId: number) =>
+  db.select().from(schema.media).where(eq(schema.media.libraryId, libraryId)).orderBy(schema.media.filename).all();
+
+/** A library of its own on a fresh folder. */
+function emptyLibrary(name: string) {
+  const dir = path.join(dataDir, name);
+  fs.mkdirSync(dir);
+  const { id } = db.insert(schema.libraries).values({ name, createdAt: Date.now() }).returning().get();
+  db.insert(schema.folders).values({ libraryId: id, path: dir, createdAt: Date.now() }).run();
+  const image = (file: string, color: string) =>
+    sharp({ create: { width: 8, height: 8, channels: 3, background: color } })
+      .png()
+      .toFile(path.join(dir, file));
+  return { id, dir, image };
+}
+
+test('a file renamed or moved on disk keeps its row, and so its likes, tags and boards', async () => {
+  const { id, dir, image } = emptyLibrary('moved-files');
+  await image('before.png', '#abcdef');
+  await image('other.png', '#123456');
+  await scan(id);
+  const [before] = rowsIn(id);
+  db.update(schema.media).set({ likedAt: 5 }).where(eq(schema.media.id, before.id)).run();
+
+  fs.mkdirSync(path.join(dir, 'sub'));
+  fs.renameSync(path.join(dir, 'before.png'), path.join(dir, 'sub', 'after.png'));
+  // A copy next to its original is a new file, not a move.
+  fs.copyFileSync(path.join(dir, 'other.png'), path.join(dir, 'other copy.png'));
+  expect((await scan(id)).log).toContain('0 removed');
+
+  const rows = rowsIn(id);
+  expect(rows.map((r) => r.filename)).toEqual(['after.png', 'other copy.png', 'other.png']);
+  expect(rows[0]).toMatchObject({ id: before.id, likedAt: 5, path: path.join(dir, 'sub', 'after.png') });
+});
+
+test('a drive unmounted inside the folder keeps its media, and files deleted from a real folder go', async () => {
+  const { id, dir, image } = emptyLibrary('nested-mount');
+  await image('top.png', '#111111');
+  // The mount point is there, empty, before anything is mounted on it.
+  const mount = path.join(dir, 'drive');
+  const real = path.join(dir, 'real');
+  for (const sub of [mount, real]) fs.mkdirSync(sub);
+  const long = new Date(Date.now() - 3_600_000);
+  await image('drive/a.png', '#222222');
+  await image('drive/b.png', '#333333');
+  await image('real/c.png', '#444444');
+  await scan(id);
+  expect(rowsIn(id)).toHaveLength(4);
+
+  fs.rmSync(path.join(real, 'c.png'));
+  for (const file of ['a.png', 'b.png']) fs.rmSync(path.join(mount, file));
+  fs.utimesSync(mount, long, long);
+  const job = await scan(id);
+  expect(job.status).toBe('error');
+  expect(job.log).toContain('Kept 2 items');
+  expect(job.log).toContain(mount);
+  expect(rowsIn(id).map((r) => r.filename)).toEqual(['a.png', 'b.png', 'top.png']);
+});
+
+test('a BMP, which sharp cannot read, is indexed with its size, a thumbnail and a hash', async () => {
+  const { id, dir } = emptyLibrary('bmp');
+  await run(FFMPEG_PATH, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=48x32', '-frames:v', '1', path.join(dir, 'a.bmp')]);
+  expect((await scan(id)).status).toBe('done');
+  const [row] = rowsIn(id);
+  expect([row.width, row.height, row.type]).toEqual([48, 32, 'image']);
+  expect(fs.existsSync(row.thumbnailPath!)).toBe(true);
+  expect(row.perceptualHash).not.toBeNull();
+});
+
+test('a picture replaced on disk is read again, not taken from a cache', async () => {
+  const { id, dir } = emptyLibrary('replaced');
+  const file = path.join(dir, 'a.webp');
+  const webp = (size: number) =>
+    sharp({ create: { width: size, height: size, channels: 3, background: '#808080' } }).webp().toBuffer();
+  fs.writeFileSync(file, await webp(20));
+  await scan(id);
+  const [row] = rowsIn(id);
+  db.insert(schema.mediaTags)
+    .values({ mediaId: row.id, tagId: db.insert(schema.tags).values({ name: 'kept' }).returning().get().id })
+    .run();
+  sqlite.query('INSERT INTO character_scans (media_id, scanned_at, detections) VALUES (?, 1, 0)').run(row.id);
+
+  fs.writeFileSync(file, await webp(30));
+  await scan(id);
+  expect(rowsIn(id)).toMatchObject([{ id: row.id, width: 30, height: 30 }]);
+  // What the old picture was scanned for no longer counts.
+  expect(sqlite.query('SELECT 1 FROM character_scans WHERE media_id = ?').get(row.id)).toBeNull();
 });

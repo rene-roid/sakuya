@@ -161,3 +161,47 @@ test('a library cover must be an image, so nothing active is served from the app
   expect(served.headers.get('content-type')).toBe('image/png');
   expect(served.headers.get('content-security-policy')).toBe('sandbox');
 });
+
+test('a folder inside or around one of another library is refused, naming it', async () => {
+  const [a, b] = ['holder', 'newcomer'].map((name) =>
+    db.insert(schema.libraries).values({ name, createdAt: Date.now() }).returning().get(),
+  );
+  const dir = fs.mkdtempSync(path.join(DOWNLOADER_DIR, 'shared-'));
+  const inner = path.join(dir, 'inner');
+  fs.mkdirSync(inner);
+  expect((await send('POST', `/api/libraries/${a.id}/folders`, { path: inner })).status).toBe(201);
+  for (const taken of [inner, dir]) {
+    const res = await send('POST', `/api/libraries/${b.id}/folders`, { path: taken });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toContain('"holder"');
+  }
+  // Inside the same library it is fine.
+  expect((await send('POST', `/api/libraries/${a.id}/folders`, { path: dir })).status).toBe(201);
+});
+
+test('a settings value its setting cannot use is refused, and nothing in the request is saved', async () => {
+  const before = await (await fetch(BASE + '/api/settings')).json();
+  for (const [key, value] of [
+    ['accent_color', 'red'],
+    ['downloader_concurrency', '99'],
+    ['backup_keep', '0'],
+    ['gif_as_video', 'yes'],
+  ]) {
+    const res = await send('PATCH', '/api/settings', { dashboard_hero: '0', [key]: value });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toContain(key);
+  }
+  expect(await (await fetch(BASE + '/api/settings')).json()).toEqual(before);
+});
+
+test('another website cannot write, the app and other clients can', async () => {
+  const post = (site?: string) =>
+    fetch(`${BASE}/api/boards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(site ? { 'Sec-Fetch-Site': site } : {}) },
+      body: JSON.stringify({ name: `from ${site}` }),
+    });
+  expect((await post('cross-site')).status).toBe(403);
+  for (const site of ['same-origin', 'none', undefined]) expect((await post(site)).status).toBe(201);
+  expect((await fetch(`${BASE}/api/health`, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status).toBe(200);
+});

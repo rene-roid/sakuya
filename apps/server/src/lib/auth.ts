@@ -81,6 +81,18 @@ export function isAuthed(req: Request): boolean {
   return verifyToken(readAuthCookie(req)) || desktopTokenMatches(req);
 }
 
+/**
+ * With login off, any page open in the browser could post to this server: a form or a no-cors fetch needs
+ * no permission, only an address. Browsers say where such a request comes from; other clients send nothing.
+ */
+export const refuseCrossSiteWrites: RequestHandler = (req, res, next) => {
+  if (req.headers['sec-fetch-site'] === 'cross-site' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    res.status(403).json({ error: 'Refused a request from another website' });
+    return;
+  }
+  next();
+};
+
 export const requireAuth: RequestHandler = (req, res, next) => {
   if (isAuthed(req)) return next();
   res.status(401).json({ error: 'Unauthorized' });

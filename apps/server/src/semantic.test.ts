@@ -147,7 +147,7 @@ describe('CLIP tokenizer', () => {
 });
 
 describe('ranking', () => {
-  test('query ranking follows cosine order', () => {
+  test('query ranking follows cosine order', async () => {
     const ids = [9001, 9002, 9003, 9004];
     for (const id of ids) {
       sqlite
@@ -165,7 +165,7 @@ describe('ranking', () => {
     expect(ranked.map((r) => r.id)).toEqual([9002, 9001, 9004, 9003]);
     // Stored as float16: 0.6 comes back as 0.60009765625.
     expect(ranked.map((r) => r.score)).toEqual([1, 0.60009765625, 0, -0.7998046875]);
-    removeMediaRows(ids);
+    await removeMediaRows(ids);
   });
 
   test('a page is the best items after the cursor, ties going to the newer id', () => {
@@ -240,10 +240,10 @@ describe('search by description', () => {
       .webp()
       .toFile(thumbPathFor(redVideo));
 
+    // One job per library.
     const { job } = await json<{ job: Job }>(post('/api/semantic/run'));
-    const done = await waitForJob(job.id);
-    expect(done.status).toBe('done');
-    expect(done.log).toContain('Completed. 6 files indexed.');
+    expect((await waitForJob(job.id)).log).toContain('Completed. 5 files indexed.');
+    expect((await waitForJob(job.id + 1)).log).toContain('Completed. 1 files indexed.');
     const status = await json<SemanticStatus>(fetch(`${BASE}/api/semantic/status`));
     expect(status).toMatchObject({ status: 'ready', enabled: true, embeddedCount: 6, pendingCount: 0 });
 
@@ -329,7 +329,7 @@ describe('search by description', () => {
   });
 
   test('a deleted file leaves the ranking and its embedding goes with it', async () => {
-    removeMediaRows([crimson]);
+    await removeMediaRows([crimson]);
     expect(await names('/api/media?describe=red%20umbrella%20in%20the%20rain&type=image')).toEqual([
       'red.png',
       'red-b.png',

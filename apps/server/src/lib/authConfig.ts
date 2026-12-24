@@ -37,6 +37,8 @@ export function saveAuth(auth: { enabled: boolean; secret: string }): void {
  * (someone mid-edit) or turns login on with no password keeps the login as it was.
  */
 export function reloadAuthFromFile(): void {
+  // Gone, or an editor caught between its two steps: an absent file reads as the defaults, login off.
+  if (!fs.existsSync(CONFIG_FILE)) return;
   let next: { enabled: boolean; secret: string };
   try {
     next = loadConfig().config.auth;

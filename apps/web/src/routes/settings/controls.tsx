@@ -591,11 +591,14 @@ export function HomeFolderMeta() {
   return (
     <>
       Currently <span className="break-all text-zinc-300">{storage?.current ?? '—'}</span>
-      {storage?.locked && (
+      {storage?.locked === 'config' && (
         <div className="mt-1 text-amber-500">
           Pinned by <code>server.dataDir</code> in <code>sakuya.config.json</code> (Docker pins it to <code>/data</code>
           ). Change it there.
         </div>
+      )}
+      {storage?.locked === 'desktop' && (
+        <div className="mt-1 text-zinc-500">The desktop app always keeps its data here.</div>
       )}
     </>
   );
@@ -618,7 +621,7 @@ export function HomeFolderControl() {
         label="Store data in your home folder"
         checked={storage?.usingHome ?? false}
         pending={migrate.isPending}
-        disabled={!storage || storage.locked || migrate.isPending}
+        disabled={!storage || !!storage.locked || migrate.isPending}
         onChange={(value) => setConfirm(value ? 'home' : 'local')}
       />
       {confirm && (

@@ -276,3 +276,14 @@ describe('merging tags whose links collide', () => {
     expect(await tagsOf(item)).toEqual([]);
   });
 });
+
+test('merging a tag carries its Discover preference and its label over', async () => {
+  const id = addItem();
+  await addTags(id, ['muted_alias', 'plain_target']);
+  sqlite.query(`INSERT INTO tag_preferences (tag, mode, updated_at) VALUES ('muted_alias', 'mute', 0)`).run();
+  await call('PATCH', '/api/tags/muted_alias', { displayName: 'Nice label' });
+  await call('POST', '/api/tag-relations/siblings', { from: 'muted_alias', to: 'plain_target' });
+  expect(sqlite.query(`SELECT tag FROM tag_preferences`).all()).toEqual([{ tag: 'plain_target' }]);
+  expect(sqlite.query(`SELECT name, display_name AS d FROM tags WHERE name IN ('muted_alias', 'plain_target') ORDER BY name`).all())
+    .toEqual([{ name: 'muted_alias', d: null }, { name: 'plain_target', d: 'Nice label' }]);
+});
