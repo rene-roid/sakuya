@@ -124,7 +124,7 @@ function TrashTile({
   const [noPreview, setNoPreview] = useState(false);
   const daysLeft = Math.max(0, Math.ceil((item.expiresAt - Date.now()) / DAY));
   return (
-    <div className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-line p-1.5 glass:bg-white/[0.03]">
+    <div className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-line p-1.5 [contain-intrinsic-size:auto_260px] [content-visibility:auto] glass:bg-white/[0.03]">
       <div className="relative aspect-square overflow-hidden rounded-media bg-zinc-900">
         {noPreview ? (
           <div className="flex h-full w-full items-center justify-center text-zinc-600">
