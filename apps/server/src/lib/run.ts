@@ -8,11 +8,19 @@ export const FFMPEG_PATH: string = (ffmpegStatic as unknown as string) ?? 'ffmpe
 // ffprobe-static has no build for Linux on ARM but names a path anyway; the system's own is used there.
 export const FFPROBE_PATH: string = fs.existsSync(ffprobeStatic.path) ? ffprobeStatic.path : 'ffprobe';
 
+// The bundled ffmpeg is a static build, which crashes when it loads the system's character set tables. It
+// does so for the names in every .ts file, so point it, and whatever else starts it, at none.
+process.env.GCONV_PATH ??= '/nonexistent';
+
 /** Every container a picture or video plausibly comes in, whatever its name says. No playlists among them. */
 const CONTAINERS =
-  'mov,mp4,matroska,webm,avi,asf,mpegts,mpeg,mpegvideo,m4v,h264,hevc,av1,obu,ivf,vc1,flv,ogg,rm,nut,nsv,wtv,dv,mxf,' +
-  'gxf,mjpeg,mjpeg_2000,swf,yuv4mpegpipe,gif,apng,ico,image2,jpegxl_anim,' +
-  ['bmp', 'dds', 'dpx', 'exr', 'gif', 'hdr', 'j2k', 'jpeg', 'jpegls', 'jpegxl', 'pam', 'pbm', 'pcx', 'pgm', 'png', 'ppm', 'psd', 'qoi', 'sgi', 'sunrast', 'tiff', 'webp']
+  'mov,mp4,matroska,webm,avi,asf,mpegts,mpeg,mpegvideo,m4v,h261,h263,h264,hevc,av1,obu,ivf,vc1,dirac,flv,live_flv,ogg,' +
+  'rm,roq,nut,nsv,wtv,dv,mxf,gxf,mjpeg,mjpeg_2000,mpjpeg,smjpeg,swf,yuv4mpegpipe,' +
+  'mp3,aac,ac3,eac3,flac,wav,w64,gif,apng,ico,image2,jpegxl_anim,' +
+  [
+    ...['bmp', 'dds', 'dpx', 'exr', 'gif', 'hdr', 'j2k', 'jpeg', 'jpegls', 'jpegxl', 'pam', 'pbm', 'pcx', 'pfm', 'pgm'],
+    ...['phm', 'png', 'ppm', 'psd', 'qoi', 'sgi', 'sunrast', 'tiff', 'webp', 'xbm', 'xwd'],
+  ]
     .map((format) => `${format}_pipe`)
     .join(',');
 

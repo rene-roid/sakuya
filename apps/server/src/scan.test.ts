@@ -335,6 +335,16 @@ test('a BMP, which sharp cannot read, is indexed with its size, a thumbnail and 
   expect(row.perceptualHash).not.toBeNull();
 });
 
+test('a .ts recording is indexed with its length and a thumbnail', async () => {
+  const { id, dir } = emptyLibrary('recordings');
+  const file = path.join(dir, 'recording.ts');
+  await run(FFMPEG_PATH, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x48:rate=10:duration=1', '-c:v', 'mpeg2video', file]);
+  await scan(id);
+  const [row] = rowsIn(id);
+  expect([row.type, row.width, Math.round(row.durationSeconds!)]).toEqual(['video', 64, 1]);
+  expect(row.thumbnailPath && fs.existsSync(row.thumbnailPath)).toBe(true);
+});
+
 test('a picture replaced on disk is read again, not taken from a cache', async () => {
   const { id, dir } = emptyLibrary('replaced');
   const file = path.join(dir, 'a.webp');
