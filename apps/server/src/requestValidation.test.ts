@@ -204,4 +204,11 @@ test('another website cannot write, the app and other clients can', async () => 
   expect((await post('cross-site')).status).toBe(403);
   for (const site of ['same-origin', 'none', undefined]) expect((await post(site)).status).toBe(201);
   expect((await fetch(`${BASE}/api/health`, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status).toBe(200);
+
+  // Over plain http on a network address browsers send an Origin and no Sec-Fetch-Site.
+  const plain = (headers: Record<string, string>) =>
+    fetch(`${BASE}/api/system/clear-thumbnails`, { method: 'POST', headers }).then((r) => r.status);
+  expect(await plain({ Origin: 'http://elsewhere.example', 'Content-Type': 'text/plain' })).toBe(403);
+  expect(await plain({ Origin: 'http://192.168.1.5:3777', 'X-Sakuya': '1' })).toBe(200);
+  expect(await plain({})).toBe(200);
 });

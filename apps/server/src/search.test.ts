@@ -218,7 +218,7 @@ describe('words, scripts and folders', () => {
   });
 
   test('Chinese and Japanese are found in the middle of a name', async () => {
-    for (const q of ['東京', 'タワー', '夜景', '砂漠', '夜景 東京']) {
+    for (const q of ['東京', 'タワー', '夜景', '砂漠', '夜景 東京', '"東京タワー"', '"夜景" 東京']) {
       expect(idsOf(await json(`/api/media?q=${encodeURIComponent(q)}`))).toEqual([tokyo.id]);
     }
     expect(idsOf(await json(`/api/media?q=${encodeURIComponent('大阪')}`))).toEqual([]);

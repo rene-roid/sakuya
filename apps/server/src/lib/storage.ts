@@ -13,14 +13,17 @@ const PATH_COLUMNS: [table: string, column: string][] = [
   ['trash', 'original_path'],
 ];
 
-/** Point every stored path under `from` at the same place under `to`. Returns how many changed. */
+/**
+ * Point every stored path under `from` at the same place under `to`. Returns how many changed. A path
+ * another row already has is left alone: this runs at boot, where failing would keep Sakuya from starting.
+ */
 export function relocatePaths(db: Database, from: string, to: string): number {
   const prefix = path.resolve(from) + path.sep;
   let changed = 0;
   db.transaction(() => {
     for (const [table, column] of PATH_COLUMNS) {
       changed += db
-        .query(`UPDATE ${table} SET ${column} = ?1 || substr(${column}, length(?2) + 1)
+        .query(`UPDATE OR IGNORE ${table} SET ${column} = ?1 || substr(${column}, length(?2) + 1)
                 WHERE substr(${column}, 1, length(?2)) = ?2 RETURNING 1`)
         .all(path.resolve(to) + path.sep, prefix).length;
     }

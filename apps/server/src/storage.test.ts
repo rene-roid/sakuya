@@ -77,6 +77,20 @@ describe('migrateDataDir', () => {
   });
 });
 
+test('a path another row already has is left alone instead of failing the start', () => {
+  const from = makeDataDir();
+  const to = path.join(root, 'moved-and-attached');
+  fs.renameSync(from, to);
+  const db = new Database(path.join(to, 'tbge.db'));
+  db.query(
+    `INSERT INTO media (library_id, source, path, filename, type, created_at) VALUES (1, 'folder', ?, 'f', 'image', 0)`,
+  ).run(path.join(to, 'uploads', 'x.png'));
+  relocateMovedUploads(db, to);
+  db.close();
+  expect(pathsIn(to).media).toContain(path.join(from, 'uploads', 'x.png'));
+  expect(pathsIn(to).cover).toBe(path.join(to, 'covers', '1.webp'));
+});
+
 test('a data dir moved earlier without its paths is repaired when it is opened', () => {
   const from = makeDataDir();
   const to = path.join(root, 'moved-by-hand');

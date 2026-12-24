@@ -86,6 +86,9 @@ function pathIndexed(filePath: string): boolean {
   return sqlite.query('SELECT 1 FROM media WHERE path = ?').get(filePath) !== null;
 }
 
+/** The words of a search term. "Quoted words" count as one, without the quotes. */
+const wordsOf = (term: string) => (term.match(/"[^"]+"|\S+/g) ?? []).map((w) => w.replace(/^"(.+)"$/, '$1'));
+
 /**
  * FTS5 query string for a set of free-text search terms.
  *
@@ -103,8 +106,7 @@ function ftsMatchExpr(terms: string[], aliasTarget: (name: string) => string | n
   const quote = (text: string) => `"${text.replace(/"/g, '""')}"`;
   return terms
     .map((term) => {
-      const words = (term.match(/"[^"]+"|\S+/g) ?? []).map((w) => w.replace(/^"(.+)"$/, '$1'));
-      const spoken = words.filter((w) => /[\p{L}\p{N}]/u.test(w));
+      const spoken = wordsOf(term).filter((w) => /[\p{L}\p{N}]/u.test(w));
       const all = (spoken.length ? spoken : [term]).map((w) => `${quote(w)}*`).join(' AND ');
       const target = aliasTarget(normalizeTagName(term));
       return target ? `((${all}) OR ${quote(target)})` : `(${all})`;
@@ -160,7 +162,7 @@ function buildMediaFilter(query: MediaFilterQuery): MediaFilter {
     conds.push('m.id IN (SELECT rowid FROM media_fts WHERE media_fts MATCH ?)');
     params.push(ftsMatchExpr(spaced, siblingTargetName));
   }
-  for (const word of qTerms.filter((t) => UNSPACED.test(t)).flatMap((t) => t.split(/\s+/))) {
+  for (const word of qTerms.filter((t) => UNSPACED.test(t)).flatMap(wordsOf)) {
     const inText = `path LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\'`;
     const target = siblingTargetName(normalizeTagName(word));
     conds.push(`m.id IN (SELECT rowid FROM media_fts WHERE ${inText}${target ? ' OR tags LIKE ?' : ''})`);

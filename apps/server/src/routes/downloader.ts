@@ -29,7 +29,7 @@ import {
   getConsoleBuffer,
   consoleEvents,
 } from '../services/consoleSession';
-import { attachFolder, libraryWithStats } from './libraries';
+import { attachFolder, libraryWithStats, sharedFolder } from './libraries';
 import type { DownloadBatchWithItems, DownloadItem, DownloadCookie, DownloadLogLine, ConsoleSessionStatus } from '@sakuya/shared';
 
 export const downloaderRouter = Router();
@@ -126,9 +126,10 @@ downloaderRouter.post(
     const lib = db.select().from(schema.libraries).where(eq(schema.libraries.id, body.libraryId)).get();
     if (!lib) return res.status(404).json({ error: 'Library not found' });
 
-    const owningLibraryId = resolveLibraryForPath(folderPath);
-    if (owningLibraryId !== null && owningLibraryId !== body.libraryId) {
-      return res.status(409).json({ error: `Folder already belongs to another library (#${owningLibraryId})` });
+    // Already in this library: nothing new is attached, so nothing new can be shared.
+    if (resolveLibraryForPath(folderPath) !== body.libraryId) {
+      const shared = sharedFolder(body.libraryId, folderPath);
+      if (shared) return res.status(409).json({ error: shared });
     }
 
     if (body.cookieFileId) {

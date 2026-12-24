@@ -28,6 +28,7 @@ import { watchConfigFile } from './lib/authConfig';
 import { startScheduler } from './services/jobScheduler';
 import { resumeDownloads } from './services/downloader';
 import { recoverInterruptedDeletes, startTrashPurge } from './services/trash';
+import { clearStaleTranscodes } from './services/transcoder';
 import { clearStaleFrames } from './services/videoFrames';
 
 // Set once here, before any thumbnail or tagger preprocessing can touch it — sharp is a singleton
@@ -95,10 +96,11 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 
 const { port, host } = CONFIG.server;
 const server = app.listen(port, host, async () => {
-  // Only once the port is ours, and before any job can start: all three touch state that belongs to
+  // Only once the port is ours, and before any job can start: they touch state that belongs to
   // the running server, and a second copy never gets here.
   resetInterrupted();
   clearStaleFrames();
+  clearStaleTranscodes();
   console.log(`Sakuya server listening on http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
   if (host === '127.0.0.1') console.log('Bound to loopback only. Set server.host to 0.0.0.0 to serve other machines.');
   console.log(`Config: ${CONFIG_FILE}`);

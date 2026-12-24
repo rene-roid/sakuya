@@ -99,7 +99,7 @@ export function generateThumbnail(
 /** Shared worker for both "regenerate everything" and "regenerate this selection". */
 function regenerateJob(label: string, rows: (typeof schema.media.$inferSelect)[], libraryId: number | null = null) {
   // Keyed on what it covers, so asking twice while the first waits doesn't regenerate everything twice.
-  const key = rows.length ? `thumbnail:${rows.length}:${rows[0].id}:${rows[rows.length - 1].id}` : undefined;
+  const key = `thumbnail:${rows.length}:${Bun.hash(rows.map((r) => r.id).join())}`;
   return enqueueJob('thumbnail', label, async (job: JobHandle) => {
     job.update({ total: rows.length, log: `Regenerating ${rows.length} thumbnails…` });
     let regenerated = 0;

@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
+import fs from 'node:fs';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { useTestConfig } from './testConfig';
 
-useTestConfig('removal', { port: 18779 });
+const dataDir = useTestConfig('removal', { port: 18779 });
 const BASE = 'http://localhost:18779';
 
 const { db, schema } = await import('./db');
@@ -143,6 +144,22 @@ test('detaching a folder keeps media under a nested folder that is still attache
   expect((await fetch(`${BASE}/api/folders/${outer.id}`, { method: 'DELETE' })).status).toBe(200);
   expect(mediaExists(outerFile.id)).toBe(false);
   expect(mediaExists(innerFile.id)).toBe(true);
+});
+
+test('a folder that holds, or lies in, one of another library is refused by hand and by the downloader', async () => {
+  const { outer } = nestedLibrary('shared');
+  const other = db.insert(schema.libraries).values({ name: 'other', createdAt: Date.now() }).returning().get();
+  const send = (url: string, body: object) =>
+    fetch(BASE + url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const above = path.join(dataDir, 'shared-parent');
+  fs.mkdirSync(path.join(above, 'taken'), { recursive: true });
+  db.update(schema.folders).set({ path: path.join(above, 'taken') }).where(eq(schema.folders.id, outer.id)).run();
+  for (const folder of [above, path.join(above, 'taken')]) {
+    expect((await send(`/api/libraries/${other.id}/folders`, { path: folder })).status).toBe(409);
+    const batch = { libraryId: other.id, folderPath: folder, urls: ['https://example.com/a'] };
+    expect((await send('/api/downloader/batches', batch)).status).toBe(409);
+  }
+  expect(db.select().from(schema.folders).where(eq(schema.folders.libraryId, other.id)).all()).toEqual([]);
 });
 
 test('detaching a nested folder keeps its media, which the outer folder still covers', async () => {

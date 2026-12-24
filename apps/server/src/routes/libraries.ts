@@ -165,6 +165,22 @@ export function attachFolder(
   return { folder, created: true };
 }
 
+/**
+ * Why `folderPath` can't be attached to the library, or null when it can. A file belongs to one library,
+ * so a folder two of them share would stay empty in one, and deleting the other would take its likes and
+ * tags along.
+ */
+export function sharedFolder(libraryId: number, folderPath: string): string | null {
+  const shared = db
+    .select({ name: schema.libraries.name, path: schema.folders.path })
+    .from(schema.folders)
+    .innerJoin(schema.libraries, eq(schema.libraries.id, schema.folders.libraryId))
+    .where(ne(schema.folders.libraryId, libraryId))
+    .all()
+    .find((f) => isUnder(folderPath, f.path) || isUnder(f.path, folderPath));
+  return shared ? `The library "${shared.name}" already covers ${shared.path}` : null;
+}
+
 librariesRouter.post(
   '/api/libraries/:id/folders',
   wrap(async (req, res) => {
@@ -175,18 +191,8 @@ librariesRouter.post(
     if (!fs.existsSync(folderPath) || !fs.statSync(folderPath).isDirectory()) {
       return res.status(400).json({ error: `Not a directory: ${folderPath}` });
     }
-    // A file belongs to one library, so a folder two of them share would stay empty in one, and
-    // deleting the other would take its likes and tags along.
-    const shared = db
-      .select({ name: schema.libraries.name, path: schema.folders.path })
-      .from(schema.folders)
-      .innerJoin(schema.libraries, eq(schema.libraries.id, schema.folders.libraryId))
-      .where(ne(schema.folders.libraryId, libraryId))
-      .all()
-      .find((f) => isUnder(folderPath, f.path) || isUnder(f.path, folderPath));
-    if (shared) {
-      return res.status(409).json({ error: `The library "${shared.name}" already covers ${shared.path}` });
-    }
+    const shared = sharedFolder(libraryId, folderPath);
+    if (shared) return res.status(409).json({ error: shared });
     const { folder, created } = attachFolder(libraryId, folderPath);
     if (!created) return res.status(409).json({ error: 'Folder already attached' });
     res.status(201).json(folder);
@@ -206,18 +212,18 @@ librariesRouter.delete(
       .from(schema.folders)
       .where(and(eq(schema.folders.libraryId, folder.libraryId), ne(schema.folders.id, id)))
       .all();
-    const rows = db
-      .select({ id: schema.media.id, path: schema.media.path })
-      .from(schema.media)
-      .where(and(eq(schema.media.libraryId, folder.libraryId), eq(schema.media.source, 'folder')))
-      .all();
-    // First, so a scan running meanwhile can't add rows back (ownerExists).
-    db.delete(schema.folders).where(eq(schema.folders.id, id)).run();
-    await removeMediaRows(
-      rows
+    const mine = () =>
+      db
+        .select({ id: schema.media.id, path: schema.media.path })
+        .from(schema.media)
+        .where(and(eq(schema.media.libraryId, folder.libraryId), eq(schema.media.source, 'folder')))
+        .all()
         .filter((m) => isUnder(m.path, folder.path) && !others.some((other) => isUnder(m.path, other.path)))
-        .map((m) => m.id),
-    );
+        .map((m) => m.id);
+    // Checked again after each pass, as a scan running meanwhile can add rows back until the folder is
+    // gone. The folder goes last: if the server stops halfway, it is still there to remove again.
+    for (let ids = mine(); ids.length; ids = mine()) await removeMediaRows(ids);
+    db.delete(schema.folders).where(eq(schema.folders.id, id)).run();
     res.json({ ok: true });
   }),
 );

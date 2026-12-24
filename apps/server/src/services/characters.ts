@@ -249,6 +249,12 @@ function unlinkCharacterTag(tagId: number): void {
 
 // --- The job --------------------------------------------------------------------------------
 
+/**
+ * The last grouping pass started, by any job. They run one at a time: one starting during another's
+ * pauses would not see the characters it is about to make, and split one character in two.
+ */
+let clustering: Promise<unknown> = Promise.resolve();
+
 export async function runCharacterJob(job: JobHandle, mediaIds: number[]): Promise<string> {
   if (!characterModelsReady()) {
     throw new Error('Character models are not downloaded. Download them in Settings > AI Tagging first.');
@@ -258,12 +264,11 @@ export async function runCharacterJob(job: JobHandle, mediaIds: number[]): Promi
   job.update({ total: mediaIds.length, log: `Looking for characters in ${mediaIds.length} files…` });
   let pending: number[] = [];
   const vectors = new Map<number, Float32Array>();
-  // One pass at a time: a second one starting during the first's pauses would not see its new characters.
-  let clustering: Promise<unknown> = Promise.resolve();
   const place = () => {
     const batch = pending;
     pending = [];
-    clustering = clustering.then(() => clusterDetections(batch, cluster, vectors));
+    const run = () => clusterDetections(batch, cluster, vectors);
+    clustering = clustering.then(run, run);
     return clustering;
   };
   let found = 0;

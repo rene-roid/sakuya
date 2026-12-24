@@ -4,7 +4,9 @@ The server is an Express app (`apps/server/src/index.ts`). All endpoints are mou
 `/api` on a single port (default `3777`, set as `server.port` in `sakuya.config.json`). With `auth.enabled` off there is no authentication layer and the
 API is meant for local/trusted-network use only; with it on, every route below except `/api/auth/*`
 and `/api/health` needs the session cookie from `POST /api/auth/login`. Either way, a write that a
-browser marks as coming from another website (`Sec-Fetch-Site: cross-site`) is refused with `403`.
+browser marks as coming from another website (`Sec-Fetch-Site: cross-site`) is refused with `403`. Over
+plain http on a network address browsers send only an `Origin`; there a write needs a JSON body or an
+`X-Sakuya` header. Clients that send no `Origin`, such as curl, are not affected.
 
 Request bodies are validated with [Zod](https://zod.dev); invalid input returns `400` with
 `{ error, issues }`. Unhandled errors return `500` with `{ error }`. All routes return JSON

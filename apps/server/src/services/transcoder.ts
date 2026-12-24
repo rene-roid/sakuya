@@ -21,6 +21,14 @@ export function playablePathFor(mediaId: number, sourcePath: string): string {
   return fs.existsSync(transcoded) ? transcoded : sourcePath;
 }
 
+/** Drop what a transcode left behind when the server stopped halfway. Only while none can be running. */
+export function clearStaleTranscodes(): void {
+  if (!fs.existsSync(TRANSCODES_DIR)) return;
+  for (const name of fs.readdirSync(TRANSCODES_DIR)) {
+    if (name.endsWith('.part')) fs.rmSync(path.join(TRANSCODES_DIR, name), { force: true });
+  }
+}
+
 // ponytail: extension+codec allowlist, not real container introspection; widen if a real file trips a false negative.
 async function needsTranscode(filePath: string): Promise<boolean> {
   if (!SAFE_CONTAINERS.has(path.extname(filePath).toLowerCase())) return true;
