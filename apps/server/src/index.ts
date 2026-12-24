@@ -38,7 +38,7 @@ import { serveWebUi } from './webUi';
 import { watchConfigFile } from './lib/authConfig';
 import { startScheduler } from './services/jobScheduler';
 import { resumeDownloads } from './services/downloader';
-import { recoverInterruptedDeletes, recoverInterruptedRestores, startTrashPurge } from './services/trash';
+import { finishInterrupted, startTrashPurge } from './services/trash';
 import { clearStaleTranscodes } from './services/transcoder';
 import { clearStaleFrames } from './services/videoFrames';
 
@@ -120,8 +120,7 @@ const server = app.listen(port, host, async () => {
   console.log(`Data dir: ${DATA_DIR}`);
   const limits = describeLimits(LIMITS_REPORT);
   if (limits) console.log(limits);
-  await recoverInterruptedRestores();
-  await recoverInterruptedDeletes();
+  await finishInterrupted();
   startScheduler();
   resumeDownloads();
   startTrashPurge();

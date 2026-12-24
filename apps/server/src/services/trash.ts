@@ -12,7 +12,7 @@ import type {
 } from '@sakuya/shared';
 import { sqlite } from '../db';
 import { DATA_DIR } from '../lib/config';
-import { chunkIds, type MediaRow } from '../lib/mediaByIds';
+import { chunkIds, mediaRowsByIds, type MediaRow } from '../lib/mediaByIds';
 import { isUnder } from '../lib/paths';
 import { removeMediaRows } from './mediaRemoval';
 import { sidecarOnDisk } from './sidecar';
@@ -89,6 +89,8 @@ export async function moveFile(from: string, to: string, rename: Rename = fsp.re
   try {
     await fsp.unlink(from);
   } catch (err) {
+    // Gone already: what is at `to` is the only copy left.
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
     await fsp.rm(to, { force: true });
     throw err;
   }
@@ -189,11 +191,37 @@ function derivedFiles(id: number, dir: string): [live: string, trashed: string][
   ];
 }
 
-const insertTrash = () =>
-  sqlite.prepare(
+/** What goes to the trash with a file that is already in the entry `dir`. */
+async function trashCompanions(row: Pick<MediaRow, 'id' | 'path'>, dir: string, snap: Snapshot): Promise<void> {
+  for (const [live, trashed] of derivedFiles(row.id, dir)) await moveIfPresent(live, trashed);
+  const sidecar = sidecarOnDisk(row.path);
+  if (sidecar && (await moveIfPresent(sidecar, path.join(TRASH_DIR, dir, DERIVED, SIDECAR)))) {
+    snap.sidecar = path.basename(sidecar);
+  }
+}
+
+interface Trashed {
+  row: Pick<MediaRow, 'id' | 'libraryId' | 'filename' | 'type' | 'sizeBytes' | 'path'>;
+  dir: string;
+  snap: Snapshot;
+}
+
+/** Take the rows of `ids` out of the library, and record in the same step the ones whose file is in the trash. */
+async function recordTrashed(ids: number[], trashed: Trashed[], at: number): Promise<void> {
+  const byId = new Map(trashed.map((entry) => [entry.row.id, entry]));
+  const insert = sqlite.prepare(
     `INSERT INTO trash (media_id, library_id, filename, type, size_bytes, original_path, trashed_path, trashed_at, media_json)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
+  await removeMediaRows(ids, (part) => {
+    for (const id of part) {
+      const entry = byId.get(id);
+      if (!entry) continue;
+      const { row, dir, snap } = entry;
+      insert.run(id, row.libraryId, row.filename, row.type, row.sizeBytes, row.path, dir, at, JSON.stringify(snap));
+    }
+  });
+}
 
 export interface TrashOutcome {
   /** Ids whose rows are gone: moved to the trash, or already missing from disk. */
@@ -235,7 +263,7 @@ async function moveToTrash(rows: MediaRow[], now: number, claimed: string[]): Pr
   if (!rows.length) return { removed: [], failed: [] };
   fs.mkdirSync(TRASH_DIR, { recursive: true });
   const snapshots = new Map(rows.map((row) => [row.id, snapshot(row.id)]));
-  const moved: { row: MediaRow; dir: string }[] = [];
+  const moved: Trashed[] = [];
   const gone: number[] = [];
   const failed: BulkFailure[] = [];
 
@@ -257,12 +285,9 @@ async function moveToTrash(rows: MediaRow[], now: number, claimed: string[]): Pr
       failed.push({ id: row.id, error: `Could not move to trash: ${(err as Error).message}` });
       return;
     }
-    for (const [live, trashed] of derivedFiles(row.id, dir)) await moveIfPresent(live, trashed);
-    const sidecar = sidecarOnDisk(row.path);
-    if (sidecar && (await moveIfPresent(sidecar, path.join(abs, DERIVED, SIDECAR)))) {
-      snapshots.get(row.id)!.sidecar = path.basename(sidecar);
-    }
-    moved.push({ row, dir });
+    const snap = snapshots.get(row.id)!;
+    await trashCompanions(row, dir, snap);
+    moved.push({ row, dir, snap });
   };
   // A few at a time: one by one, a 500-item delete spent most of its time waiting on each rename.
   let next = 0;
@@ -272,24 +297,14 @@ async function moveToTrash(rows: MediaRow[], now: number, claimed: string[]): Pr
     }),
   );
 
-  const pending = new Map(moved.map((m) => [m.row.id, m]));
-  const ids = [...pending.keys(), ...gone];
+  const ids = [...moved.map((m) => m.row.id), ...gone];
   try {
-    const insert = insertTrash();
-    await removeMediaRows(ids, (part) => {
-      for (const id of part) {
-        const entry = pending.get(id);
-        if (!entry) continue;
-        const { row, dir } = entry;
-        const json = JSON.stringify(snapshots.get(id));
-        insert.run(id, row.libraryId, row.filename, row.type, row.sizeBytes, row.path, dir, now, json);
-      }
-    });
+    await recordTrashed(ids, moved, now);
   } catch (err) {
-    for (const { row, dir } of moved) {
+    for (const { row, dir, snap } of moved) {
       // Steps before the failed one are in the trash for good, with their rows.
       if (sqlite.query('SELECT 1 FROM trash WHERE trashed_path = ?').get(dir)) continue;
-      await putBack(row.id, row.path, dir, snapshots.get(row.id)!.sidecar).catch((e) =>
+      await putBack(row.id, row.path, dir, snap.sidecar).catch((e) =>
         console.error(`[sakuya] could not put ${row.path} back from the trash:`, e),
       );
     }
@@ -314,12 +329,12 @@ async function putDerivedBack(id: number, original: string, dir: string, sidecar
 }
 
 /**
- * Put back what a server killed in the middle of a delete had already moved. The rows still say those
- * files are in the library, so the next scan would drop their tags and likes, and "Empty trash" the
- * files. An entry whose file never left the library is cleared away: a copy that was cut short, or what a
- * restore had yet to tidy up. Runs at boot, before any job.
+ * Finish the deletes a killed server had only moved the files for. The rows still say those files are in the
+ * library, so the next scan would drop their tags and likes, and "Empty trash" the files. An entry whose
+ * file never left the library is cleared away: a copy that was cut short, or what a restore had yet to
+ * tidy up.
  */
-export async function recoverInterruptedDeletes(): Promise<void> {
+async function finishDeletes(): Promise<void> {
   const known = new Set(
     (sqlite.query('SELECT trashed_path AS dir FROM trash').all() as { dir: string }[]).map((r) => r.dir),
   );
@@ -327,28 +342,32 @@ export async function recoverInterruptedDeletes(): Promise<void> {
   // Named by freshTrashDir: <time>-<media id>[-<n>].
   const orphans = entries.filter((dir) => !known.has(dir) && !busy.has(dir) && /^[0-9a-z]+-\d+(-\d+)?$/.test(dir));
   for (const dir of orphans) busy.add(dir);
-  let restored = 0;
+  let finished = 0;
   for (const dir of orphans) {
     try {
-      const id = Number(dir.split('-')[1]);
-      const row = sqlite.query('SELECT path FROM media WHERE id = ?').get(id) as { path: string } | null;
+      const [time, id] = dir.split('-');
+      const row = mediaRowsByIds([Number(id)]).get(Number(id));
       if (!row) continue;
       const trashed = path.join(TRASH_DIR, dir, path.basename(row.path));
+      const sidecar = `${path.basename(row.path)}.json`;
       if (!fs.existsSync(row.path)) {
         if (!fs.existsSync(trashed)) continue;
-        await putBack(id, row.path, dir, `${path.basename(row.path)}.json`);
-        restored++;
+        const snap = snapshot(row.id);
+        await trashCompanions(row, dir, snap);
+        if (!snap.sidecar && fs.existsSync(path.join(TRASH_DIR, dir, DERIVED, SIDECAR))) snap.sidecar = sidecar;
+        await recordTrashed([row.id], [{ row, dir, snap }], parseInt(time, 36));
+        finished++;
       } else if (!fs.existsSync(trashed) || (await isCopyOf(trashed, row.path))) {
-        await putDerivedBack(id, row.path, dir, `${path.basename(row.path)}.json`);
+        await putDerivedBack(row.id, row.path, dir, sidecar);
         fs.rmSync(path.join(TRASH_DIR, dir), { recursive: true, force: true });
       }
     } catch (err) {
-      console.error(`[sakuya] could not put back ${dir} from an interrupted delete:`, err);
+      console.error(`[sakuya] could not finish the interrupted delete in ${dir}:`, err);
     } finally {
       busy.delete(dir);
     }
   }
-  if (restored) console.log(`[sakuya] put back ${restored} files from a delete that never finished`);
+  if (finished) console.log(`[sakuya] finished deleting ${finished} files a stopped server had only moved to the trash`);
 }
 
 interface TrashRow {
@@ -479,10 +498,9 @@ async function restoreEntry(id: number, row: TrashRow): Promise<TrashRestoreResu
 
 /**
  * Finish the restores a killed server had only moved the file for. Left alone, the file is indexed as a
- * new one and its likes, tags and boards stay in a trash entry that can no longer be restored. Runs at
- * boot, before any job.
+ * new one and its likes, tags and boards stay in a trash entry that can no longer be restored.
  */
-export async function recoverInterruptedRestores(): Promise<void> {
+async function finishRestores(): Promise<void> {
   const cut = sqlite
     .query(
       `SELECT ${ROW_COLUMNS}, restoring_to AS target FROM trash
@@ -492,7 +510,11 @@ export async function recoverInterruptedRestores(): Promise<void> {
   let finished = 0;
   for (const { target, ...row } of cut) {
     const source = trashedFilePath(row);
-    if (busy.has(row.trashed_path) || !fs.existsSync(target)) continue;
+    if (busy.has(row.trashed_path)) continue;
+    if (!fs.existsSync(target)) {
+      fs.rmSync(partialPath(target), { force: true });
+      continue;
+    }
     if (sqlite.query('SELECT 1 FROM media WHERE path = ?').get(target)) continue;
     busy.add(row.trashed_path);
     try {
@@ -510,6 +532,19 @@ export async function recoverInterruptedRestores(): Promise<void> {
     }
   }
   if (finished) console.log(`[sakuya] finished ${finished} restores from the trash that were cut short`);
+}
+
+let finishing: Promise<void> | null = null;
+
+/**
+ * Finish the deletes and restores a killed server left halfway. At boot, and before each scan: the drive a
+ * file was on may only be back by then, and a scan must not get to those files first.
+ */
+export function finishInterrupted(): Promise<void> {
+  finishing ??= finishRestores()
+    .then(finishDeletes)
+    .finally(() => (finishing = null));
+  return finishing;
 }
 
 /** The second half of a restore: the file is back at `target`, and now its rows and derived files follow. */

@@ -21,6 +21,7 @@ import { phashColumns } from '../lib/phashBands';
 import { run, FFPROBE_PATH, LOCAL_ONLY } from '../lib/run';
 import { sidecarFor, syncSidecar } from './sidecar';
 import { refreshUsageCounts } from './tagger';
+import { finishInterrupted } from './trash';
 import { deviceIn, deviceOf, fileIdOf, hiddenUnderMount, nearestFolder, unmountedFolder } from './unmounted';
 
 interface ProbeResult {
@@ -451,6 +452,7 @@ export function enqueueScanJob(libraryId: number) {
     'scan',
     `Scan: ${lib.name}`,
     async (job: JobHandle) => {
+      await finishInterrupted();
       const libFolders = db.select().from(schema.folders).where(eq(schema.folders.libraryId, libraryId)).all();
       let indexed = 0;
       let skipped = 0;
