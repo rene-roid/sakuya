@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { useTestConfig } from './testConfig';
 
-useTestConfig('progress', { port: 38791 });
-const BASE = 'http://localhost:38791';
+useTestConfig('progress', { port: 18791 });
+const BASE = 'http://localhost:18791';
 
 const { db, schema } = await import('./db');
 await import('./index');

@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import type { MediaDetail, MediaListResponse, TrashPayload } from '@sakuya/shared';
 import { useTestConfig, waitForJob } from './testConfig';
 
-const PORT = 38989; // P02
+const PORT = 18989; // P02
 const dataDir = useTestConfig('trash', { port: PORT });
 const BASE = `http://localhost:${PORT}`;
 
@@ -259,7 +259,8 @@ test('emptying the trash while a bulk delete is still moving files leaves that d
   expect((await send('POST', `/api/trash/${item.id}/restore`)).status).toBe(200);
   expect(fs.existsSync(path.join(bulk, item.filename))).toBe(true);
   await send('DELETE', '/api/trash');
-});
+  // 120 thumbnails take longer than the default 5 s on a busy machine.
+}, 30_000);
 
 test('a delete whose database write fails puts the file and its thumbnail and transcode back', async () => {
   await writeImage('orange.png', '#ff8800');

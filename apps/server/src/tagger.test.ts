@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { useTestConfig } from './testConfig';
 
 // The tagger module opens the database on import, so it needs a throwaway data dir.
-useTestConfig('tagger', { port: 38923 }); // T01
-const BASE = 'http://localhost:38923';
+useTestConfig('tagger', { port: 18923 }); // T01
+const BASE = 'http://localhost:18923';
 
 const { parseLabels, selectTags, applyPredictedTags } = await import('./services/tagger');
 const { db, sqlite, schema } = await import('./db');

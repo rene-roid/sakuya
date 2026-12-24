@@ -14,8 +14,8 @@ import type {
 import { useTestConfig, waitForJob } from './testConfig';
 
 // ML02: synthetic embeddings only, so CI never downloads the real models.
-const dataDir = useTestConfig('characters', { port: 38957 });
-const BASE = 'http://localhost:38957';
+const dataDir = useTestConfig('characters', { port: 18957 });
+const BASE = 'http://localhost:18957';
 
 const { db, sqlite, schema } = await import('./db');
 await import('./index');

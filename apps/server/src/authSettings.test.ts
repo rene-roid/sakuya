@@ -4,9 +4,9 @@ import path from 'node:path';
 import { useTestConfig } from './testConfig';
 
 const FIRST = 'first password';
-const dataDir = useTestConfig('auth-settings', { port: 38782, auth: { enabled: true, secret: FIRST } });
+const dataDir = useTestConfig('auth-settings', { port: 18782, auth: { enabled: true, secret: FIRST } });
 const CONFIG_PATH = path.join(dataDir, 'sakuya.config.json');
-const BASE = 'http://localhost:38782';
+const BASE = 'http://localhost:18782';
 
 const { CONFIG } = await import('./lib/config');
 const { reloadAuthFromFile } = await import('./lib/authConfig');
@@ -63,7 +63,7 @@ describe('changing the password from Settings', () => {
     const file = readFile();
     expect(file.auth).toEqual({ enabled: true, secret: 'second password' });
     // The rest of the file is left alone.
-    expect(file.server.port).toBe(38782);
+    expect(file.server.port).toBe(18782);
 
     expect((await fetch(`${BASE}/api/media`, { headers: { cookie: newCookie } })).status).toBe(200);
     expect((await fetch(`${BASE}/api/media`, { headers: { cookie: oldCookie } })).status).toBe(401);
@@ -116,7 +116,7 @@ describe('editing the config file by hand', () => {
     reloadAuthFromFile();
     expect(CONFIG.auth.secret).toBe('edited by hand');
 
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify({ server: { dataDir, port: 38782 }, auth: { enabled: true, secret: '' } }));
+    fs.writeFileSync(CONFIG_PATH, JSON.stringify({ server: { dataDir, port: 18782 }, auth: { enabled: true, secret: '' } }));
     reloadAuthFromFile();
     expect(CONFIG.auth).toEqual({ enabled: true, secret: 'edited by hand' });
   });

@@ -5,8 +5,8 @@ import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { useTestConfig } from './testConfig';
 
-useTestConfig('search', { port: 38777 });
-const BASE = 'http://localhost:38777';
+useTestConfig('search', { port: 18777 });
+const BASE = 'http://localhost:18777';
 
 const { db, schema } = await import('./db');
 await import('./index');

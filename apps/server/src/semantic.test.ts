@@ -13,8 +13,8 @@ import type {
 import { useTestConfig, waitForJob } from './testConfig';
 
 // ML04: synthetic vectors and a fake encoder only, so CI never downloads the real model.
-const dataDir = useTestConfig('semantic', { port: 38974 });
-const BASE = 'http://localhost:38974';
+const dataDir = useTestConfig('semantic', { port: 18974 });
+const BASE = 'http://localhost:18974';
 
 const { db, sqlite, schema } = await import('./db');
 await import('./index');

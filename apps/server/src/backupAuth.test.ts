@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { Job } from '@sakuya/shared';
 import { useTestConfig } from './testConfig';
 
-const PORT = 38948; // P01
+const PORT = 18948; // P01
 useTestConfig('backup-auth', { port: PORT, auth: { enabled: true, secret: 'backup auth secret' } });
 const BASE = `http://localhost:${PORT}`;
 process.env.SAKUYA_DESKTOP_TOKEN = 'desktop-launch-token';

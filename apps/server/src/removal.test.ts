@@ -3,8 +3,8 @@ import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { useTestConfig } from './testConfig';
 
-useTestConfig('removal', { port: 38779 });
-const BASE = 'http://localhost:38779';
+useTestConfig('removal', { port: 18779 });
+const BASE = 'http://localhost:18779';
 
 const { db, schema } = await import('./db');
 await import('./index'); // starts listening on PORT

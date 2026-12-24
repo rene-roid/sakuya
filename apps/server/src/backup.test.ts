@@ -6,7 +6,7 @@ import { desc } from 'drizzle-orm';
 import type { BackupsPayload, Job, JobSchedulesPayload } from '@sakuya/shared';
 import { useTestConfig, waitForJob } from './testConfig';
 
-const PORT = 38947; // P01
+const PORT = 18947; // P01
 const dataDir = useTestConfig('backup', { port: PORT });
 const BASE = `http://localhost:${PORT}`;
 const backupsDir = path.join(dataDir, 'backups');

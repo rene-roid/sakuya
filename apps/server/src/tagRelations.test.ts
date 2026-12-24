@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import type { MediaDetail, MediaListResponse, TagCount, TagRelationResult } from '@sakuya/shared';
 import { useTestConfig, waitForJob } from './testConfig';
 
-useTestConfig('tagrelations', { port: 38962 }); // M02
-const BASE = 'http://localhost:38962';
+useTestConfig('tagrelations', { port: 18962 }); // M02
+const BASE = 'http://localhost:18962';
 
 const { db, sqlite, schema } = await import('./db');
 const { applyPredictedTags } = await import('./services/tagger');

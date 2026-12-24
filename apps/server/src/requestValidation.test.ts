@@ -4,8 +4,8 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { useTestConfig } from './testConfig';
 
-useTestConfig('validation', { port: 38780 });
-const BASE = 'http://localhost:38780';
+useTestConfig('validation', { port: 18780 });
+const BASE = 'http://localhost:18780';
 
 const { db, sqlite, schema } = await import('./db');
 const { DOWNLOADER_COOKIES_DIR, DOWNLOADER_DIR } = await import('./lib/config');
