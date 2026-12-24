@@ -50,7 +50,10 @@ interface MediaViewerProps {
   itemId: number;
   onItemChange: (id: number) => void;
   onClose: () => void;
+  /** Asked for the next page while the open item is near the end of `items`. */
   onNearEnd?: () => void;
+  /** There is a next page: the last item waits for it instead of going round to the first. */
+  hasMore?: boolean;
 }
 
 // Actual .gif files can't be decoded by an HTML5 <video> element even when classified as a video
@@ -107,7 +110,7 @@ function useFitSize(width: number | null, height: number | null) {
 /** How long an item stays open before its details are fetched. */
 const SETTLE_MS = 150;
 
-export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }: MediaViewerProps) {
+export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd, hasMore }: MediaViewerProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
@@ -334,17 +337,23 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
   const step = useCallback(
     (dir: number) => {
       if (!items.length) return;
-      setJumpItem(null);
-      setPreviousPanelId(null);
       // Once the open item has left the list, its successor has slid into its old slot.
       let next = index >= 0 ? index + dir : dir > 0 ? lastListed.index : lastListed.index - 1;
+      if (next >= items.length && hasMore) return;
+      setJumpItem(null);
+      setPreviousPanelId(null);
       if (next < 0) next = items.length - 1;
       if (next >= items.length) next = 0;
       onItemChange(items[next].id);
-      if (items.length - next < 10) onNearEnd?.();
     },
-    [index, lastListed.index, items, onItemChange, onNearEnd],
+    [index, lastListed.index, items, onItemChange, hasMore],
   );
+
+  // Not only on a step: the last item can be the one opened, or a held arrow key can outrun the reply.
+  const nearEnd = items.length - (index >= 0 ? index : lastListed.index) <= 10;
+  useEffect(() => {
+    if (nearEnd) onNearEnd?.();
+  }, [nearEnd, onNearEnd]);
 
   useEffect(() => {
     // A dialog opened from the viewer handles its own keys.
@@ -426,7 +435,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
     onSuccess: (_reply, id) => {
       mediaRemoved(queryClient, id);
       toast('Moved to Trash');
-      onClose();
+      if (id === item.id) onClose();
     },
     onError: (err: Error) => {
       setShowDeleteConfirm(false);

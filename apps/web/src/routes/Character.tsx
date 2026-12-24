@@ -229,6 +229,7 @@ function CharacterMedia({ id }: { id: number }) {
           onItemChange={setViewerId}
           onClose={() => setViewerId(null)}
           onNearEnd={grid.fetchNextPage}
+          hasMore={grid.hasNextPage && !grid.error}
         />
       )}
     </>

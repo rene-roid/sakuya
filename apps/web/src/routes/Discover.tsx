@@ -240,6 +240,7 @@ export function Discover() {
           onItemChange={setViewerId}
           onClose={() => setViewerId(null)}
           onNearEnd={feed.grid.fetchNextPage}
+          hasMore={feed.grid.hasNextPage && !feed.grid.error}
         />
       )}
     </div>
