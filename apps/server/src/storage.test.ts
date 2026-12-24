@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -58,9 +58,48 @@ describe('migrateDataDir', () => {
     const from = makeDataDir();
     const to = path.join(root, 'existing');
     fs.mkdirSync(path.join(to, 'thumbnails'), { recursive: true });
+    fs.writeFileSync(path.join(to, 'thumbnails', 'a.webp'), 'older');
+    fs.writeFileSync(path.join(to, 'mine.txt'), 'mine');
     migrateDataDir(from, to);
     expect(fs.existsSync(path.join(to, 'tbge.db'))).toBe(true);
     expect(fs.existsSync(path.join(to, 'uploads', 'x.png'))).toBe(true);
+    expect(fs.readFileSync(path.join(to, 'thumbnails', 'a.webp'), 'utf8')).toBe('thumb');
+    expect(fs.readFileSync(path.join(to, 'mine.txt'), 'utf8')).toBe('mine');
+    expect(fs.readdirSync(root).filter((name) => name.startsWith('existing'))).toEqual(['existing']);
+  });
+
+  test('a target that already exists never stands there without the database', () => {
+    // The home folder is the one the next start opens as soon as it exists, whatever is in it.
+    const from = makeDataDir();
+    const to = path.join(root, 'cut-target');
+    fs.mkdirSync(path.join(to, 'thumbnails'), { recursive: true });
+    const seen: string[] = [];
+    const rename = fs.renameSync;
+    const spy = spyOn(fs, 'renameSync').mockImplementation((a, b) => {
+      rename(a, b);
+      if (fs.existsSync(to)) seen.push(fs.existsSync(path.join(to, 'tbge.db')) ? 'whole' : 'without database');
+    });
+    try {
+      migrateDataDir(from, to);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(new Set(seen)).toEqual(new Set(['whole']));
+  });
+
+  test("folders of somebody else's with the names a move uses are left alone", () => {
+    const from = makeDataDir();
+    const to = path.join(root, 'taken-names');
+    for (const theirs of [`${to}.partial`, `${from}.moved`]) {
+      fs.mkdirSync(theirs);
+      fs.writeFileSync(path.join(theirs, 'keep.txt'), 'x');
+      clearMoveLeftovers([from, to]);
+      expect(() => migrateDataDir(from, to)).toThrow(/already exists/);
+      expect(fs.existsSync(path.join(theirs, 'keep.txt'))).toBe(true);
+      fs.rmSync(theirs, { recursive: true });
+    }
+    expect(fs.existsSync(path.join(from, 'tbge.db'))).toBe(true);
+    expect(fs.existsSync(to)).toBe(false);
   });
 
   test('refuses a target that already holds a database, leaving both alone', () => {
@@ -93,9 +132,8 @@ test.skipIf(process.getuid?.() === 0)('a source that cannot be deleted still lea
   }
 
   // What a move that was cut short left behind goes at the next start.
-  fs.mkdirSync(`${from}.partial`);
   clearMoveLeftovers([from]);
-  expect([`${from}.moved`, `${from}.partial`].filter((dir) => fs.existsSync(dir))).toEqual([]);
+  expect(fs.existsSync(`${from}.moved`)).toBe(false);
 });
 
 test('files of a folder inside the data dir keep their searchable path when it moves', () => {

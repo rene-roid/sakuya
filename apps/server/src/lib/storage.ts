@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
@@ -69,17 +70,50 @@ function moveInto(from: string, to: string): void {
 const stagingFor = (dir: string) => `${path.resolve(dir)}.partial`;
 const movedAside = (dir: string) => `${path.resolve(dir)}.moved`;
 
-/** Delete what a data dir move that was cut short left next to `dirs`: an unfinished copy, or an old original. */
-export function clearMoveLeftovers(dirs: string[]): void {
-  for (const dir of dirs) {
-    for (const leftover of [stagingFor(dir), movedAside(dir)]) {
-      try {
-        fs.rmSync(leftover, { recursive: true, force: true });
-      } catch (err) {
-        console.warn(`[sakuya] could not delete ${leftover}, which is no longer used: ${(err as Error).message}`);
-      }
+/** In every folder a move may delete. Without it, one of those names is somebody else's folder. */
+const MARKER = '.sakuya-move';
+const mark = (dir: string) => fs.writeFileSync(path.join(dir, MARKER), '');
+
+function discard(dir: string): void {
+  if (!fs.lstatSync(dir).isSymbolicLink()) {
+    for (const name of fs.readdirSync(dir)) {
+      if (name !== MARKER) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
     }
   }
+  // Last, so that one cut short here is still known to be ours at the next start.
+  fs.rmSync(path.join(dir, MARKER), { force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+/** Delete what a data dir move that was cut short left next to `dirs`: an unfinished copy, or an old original. */
+export function clearMoveLeftovers(dirs: string[]): void {
+  for (const leftover of dirs.flatMap((dir) => [stagingFor(dir), movedAside(dir)])) {
+    if (!fs.existsSync(path.join(leftover, MARKER))) continue;
+    try {
+      discard(leftover);
+    } catch (err) {
+      console.warn(`[sakuya] could not delete ${leftover}, which is no longer used: ${(err as Error).message}`);
+    }
+  }
+}
+
+/** Put the finished copy in the place of `to`, never leaving there a folder without its database. */
+function takePlace(staging: string, to: string): void {
+  const aside = movedAside(to);
+  if (!fs.existsSync(to)) {
+    fs.renameSync(staging, to);
+  } else {
+    fs.cpSync(to, staging, { recursive: true, force: false });
+    try {
+      fs.renameSync(to, aside);
+    } catch {
+      return moveInto(staging, to); // the folder itself can't be renamed: a mount point, or in use on Windows
+    }
+    fs.renameSync(staging, to);
+    mark(aside);
+    clearMoveLeftovers([to]);
+  }
+  fs.rmSync(path.join(to, MARKER), { force: true });
 }
 
 /**
@@ -96,10 +130,14 @@ export function migrateDataDir(from: string, to: string): void {
   if (path.resolve(from) === path.resolve(to)) throw new Error('Source and target are the same folder');
   if (fs.existsSync(path.join(to, 'tbge.db'))) throw new Error(`${to} already holds a Sakuya database`);
 
-  const staging = stagingFor(to);
-  fs.rmSync(staging, { recursive: true, force: true });
+  clearMoveLeftovers([from, to]);
+  const [staging, aside] = [stagingFor(to), movedAside(from)];
+  const inTheWay = [staging, aside, ...(fs.existsSync(to) ? [movedAside(to)] : [])].find((dir) => fs.existsSync(dir));
+  if (inTheWay) throw new Error(`${inTheWay} already exists. Rename or delete it, then try again`);
+
+  fs.mkdirSync(staging, { recursive: true });
+  mark(staging);
   try {
-    fs.mkdirSync(staging, { recursive: true });
     fs.cpSync(from, staging, { recursive: true });
 
     const src = path.join(from, 'tbge.db');
@@ -116,14 +154,15 @@ export function migrateDataDir(from: string, to: string): void {
         db.close();
       }
     }
-    moveInto(staging, to);
+    // Best effort, for a power cut right after the original is gone: Windows has no such command.
+    spawnSync('sync', ['-f', staging], { stdio: 'ignore' });
+    takePlace(staging, to);
   } catch (err) {
-    fs.rmSync(staging, { recursive: true, force: true });
+    clearMoveLeftovers([to]);
     throw err;
   }
 
-  const aside = movedAside(from);
-  fs.rmSync(aside, { recursive: true, force: true });
+  mark(from);
   fs.renameSync(from, aside);
   clearMoveLeftovers([from]);
 }
