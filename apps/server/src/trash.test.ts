@@ -1,5 +1,6 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import type { MediaDetail, MediaListResponse, TrashPayload } from '@sakuya/shared';
@@ -10,7 +11,9 @@ const dataDir = useTestConfig('trash', { port: PORT });
 const BASE = `http://localhost:${PORT}`;
 
 const { sqlite } = await import('./db');
-const { emptyTrash, moveFile, recoverInterruptedDeletes, TRASH_DIR } = await import('./services/trash');
+const { emptyTrash, moveFile, recoverInterruptedDeletes, recoverInterruptedRestores, TRASH_DIR } = await import(
+  './services/trash'
+);
 await import('./index');
 
 const root = path.join(dataDir, 'library');
@@ -206,15 +209,16 @@ test('empty trash deletes every item and its files', async () => {
   expect(fs.existsSync(path.join(root, 'red.png'))).toBe(false);
 });
 
+const exdev = async () => {
+  throw Object.assign(new Error('cross-device link not permitted'), { code: 'EXDEV' });
+};
+
 test('moveFile copies then unlinks when rename crosses filesystems, keeping the mtime', async () => {
   const from = path.join(dataDir, 'cross-src.bin');
   const to = path.join(dataDir, 'cross-dst.bin');
   fs.writeFileSync(from, 'payload');
   const mtime = new Date('2024-05-01T12:00:00Z');
   fs.utimesSync(from, mtime, mtime);
-  const exdev = async () => {
-    throw Object.assign(new Error('cross-device link not permitted'), { code: 'EXDEV' });
-  };
 
   await moveFile(from, to, exdev);
 
@@ -333,4 +337,119 @@ test('a tag merged away while its item was in the trash comes back as the tag it
   const item = (await getJson<TrashPayload>('/api/trash')).items.find((i) => i.mediaId === id)!;
   await send('POST', `/api/trash/${item.id}/restore`);
   expect((await getJson<MediaDetail>(`/api/media/${id}`)).tags.map((t) => t.name)).toEqual(['new_name']);
+});
+
+test('a copy to another drive only takes the name of the file once it is whole', async () => {
+  const from = path.join(dataDir, 'whole-src.bin');
+  const to = path.join(dataDir, 'whole-dst.bin');
+  fs.writeFileSync(from, 'payload');
+  // What a killed server leaves behind: whatever was written so far, under the name it was written to.
+  const copyFile = fsp.copyFile;
+  const duringCopy: string[] = [];
+  const spy = spyOn(fsp, 'copyFile').mockImplementation(async (...args) => {
+    await copyFile(...args);
+    duringCopy.push(...fs.readdirSync(dataDir).filter((name) => /whole-dst|partial/.test(name)));
+  });
+  try {
+    await moveFile(from, to, exdev);
+  } finally {
+    spy.mockRestore();
+  }
+  expect(duringCopy).toHaveLength(1);
+  // Hidden, so a scan passes over it.
+  expect(duringCopy[0]).toStartWith('.');
+  expect(fs.readFileSync(to, 'utf8')).toBe('payload');
+  expect(fs.readdirSync(dataDir).filter((name) => /partial/.test(name))).toEqual([]);
+});
+
+test('a delete killed while it copied to another drive leaves nothing behind in the trash', async () => {
+  await send('DELETE', '/api/trash');
+  await writeImage('copying.png', '#0b0c0d');
+  await scan();
+  const id = idOf('copying.png')!;
+  const bytes = fs.readFileSync(path.join(root, 'copying.png'));
+  const thumb = path.join(dataDir, 'thumbnails', `${id}.webp`);
+  const entry = path.join(TRASH_DIR, `abc124-${id}`);
+
+  // Killed before the copy was whole, by this version or by one that copied under the final name.
+  for (const name of ['.unfinished.sakuya-partial', 'copying.png']) {
+    fs.mkdirSync(entry);
+    fs.writeFileSync(path.join(entry, name), bytes.subarray(0, 20));
+    await recoverInterruptedDeletes();
+    expect(fs.existsSync(entry)).toBe(false);
+  }
+
+  // Killed after the original was gone and its thumbnail moved.
+  fs.mkdirSync(path.join(entry, '.derived'), { recursive: true });
+  fs.renameSync(path.join(root, 'copying.png'), path.join(entry, 'copying.png'));
+  fs.renameSync(thumb, path.join(entry, '.derived', 'thumb.webp'));
+  await recoverInterruptedDeletes();
+  expect(fs.existsSync(entry)).toBe(false);
+  expect(fs.readFileSync(path.join(root, 'copying.png'))).toEqual(bytes);
+  expect(fs.existsSync(thumb)).toBe(true);
+
+  // Another file has taken the name since: the trashed one is the only copy, so it stays.
+  fs.mkdirSync(entry);
+  fs.writeFileSync(path.join(entry, 'copying.png'), Buffer.concat([bytes, bytes]));
+  await recoverInterruptedDeletes();
+  expect(fs.existsSync(path.join(entry, 'copying.png'))).toBe(true);
+  await send('DELETE', '/api/trash');
+});
+
+test('a restore killed after moving the file is finished at the next start, tags and all', async () => {
+  for (const [name, taken] of [
+    ['cut-short.png', false],
+    ['cut-taken.png', true],
+  ] as const) {
+    await writeImage(name, taken ? '#1a2b3c' : '#3c2b1a');
+    await scan();
+    const id = idOf(name)!;
+    await send('PATCH', `/api/media/${id}/tags`, { add: ['kept_tag'] });
+    await send('DELETE', `/api/media/${id}`);
+    if (taken) await writeImage(name, '#ffffff');
+    const item = (await getJson<TrashPayload>('/api/trash')).items.find((i) => i.mediaId === id)!;
+
+    // Nothing after the move gets to run, as when the server is killed right there.
+    const restoring = path.join(root, taken ? 'cut-taken (restored).png' : name);
+    const rename = fsp.rename;
+    const spy = spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
+      await rename(from, to);
+      if (to === restoring) throw new Error('killed');
+    });
+    expect((await send('POST', `/api/trash/${item.id}/restore`)).status).toBe(500);
+    spy.mockRestore();
+    expect(fs.existsSync(restoring)).toBe(true);
+
+    await recoverInterruptedRestores();
+    expect((await getJson<TrashPayload>('/api/trash')).items.map((i) => i.id)).not.toContain(item.id);
+    expect(idOf(path.basename(restoring))).toBe(id);
+    expect((await getJson<MediaDetail>(`/api/media/${id}`)).tags.map((t) => t.name)).toEqual(['kept_tag']);
+    expect(fs.existsSync(path.join(dataDir, 'thumbnails', `${id}.webp`))).toBe(true);
+  }
+});
+
+test('deleting the same item twice in one request makes one trash entry', async () => {
+  await send('DELETE', '/api/trash');
+  await writeImage('twice.png', '#717273');
+  await scan();
+  const id = idOf('twice.png')!;
+  const res = await (await send('POST', '/api/media/delete-batch', { ids: [id, id] })).json();
+  expect(res).toEqual({ ok: true, deleted: 1, failed: [] });
+  expect((await getJson<TrashPayload>('/api/trash')).items.map((i) => i.filename)).toEqual(['twice.png']);
+});
+
+test.skipIf(process.getuid?.() === 0)('a file the server cannot reach right now is not dropped from the library', async () => {
+  const locked = path.join(root, 'unreachable');
+  fs.mkdirSync(locked);
+  await writeImage('unreachable/far.png', '#818283');
+  await scan();
+  const id = idOf('far.png')!;
+  fs.chmodSync(locked, 0o000);
+  try {
+    const res = (await (await send('POST', '/api/media/delete-batch', { ids: [id] })).json()) as { failed: { id: number }[] };
+    expect(res.failed.map((f) => f.id)).toEqual([id]);
+    expect(idOf('far.png')).toBe(id);
+  } finally {
+    fs.chmodSync(locked, 0o755);
+  }
 });
