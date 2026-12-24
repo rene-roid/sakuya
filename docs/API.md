@@ -3,7 +3,8 @@
 The server is an Express app (`apps/server/src/index.ts`). All endpoints are mounted under
 `/api` on a single port (default `3777`, set as `server.port` in `sakuya.config.json`). With `auth.enabled` off there is no authentication layer and the
 API is meant for local/trusted-network use only; with it on, every route below except `/api/auth/*`
-and `/api/health` needs the session cookie from `POST /api/auth/login`.
+and `/api/health` needs the session cookie from `POST /api/auth/login`. Either way, a write that a
+browser marks as coming from another website (`Sec-Fetch-Site: cross-site`) is refused with `403`.
 
 Request bodies are validated with [Zod](https://zod.dev); invalid input returns `400` with
 `{ error, issues }`. Unhandled errors return `500` with `{ error }`. All routes return JSON
@@ -35,7 +36,8 @@ Response (`AuthStatus`): `{ enabled: boolean, unlocked: boolean }`.
 
 ### `POST /api/auth/login`
 Body: `{ secret: string }`. Sets a signed, expiring session cookie. `401` on a wrong password; at
-most 5 attempts per 10 minutes. Always `{ ok: true }` when auth is off.
+most 5 wrong ones per 10 minutes from one address. A proxy on the same machine is trusted to say
+which address that is (`X-Forwarded-For`). Always `{ ok: true }` when auth is off.
 
 ### `POST /api/auth/logout`
 Clears the session cookie. Response: `{ ok: true }`.
@@ -75,7 +77,7 @@ Get one library; also updates its `lastVisitedAt` timestamp. Response: `LibraryW
 ### `POST /api/libraries`
 Create a library.
 
-Body: `{ name: string (1-120 chars), type?: 'image'|'video'|'mixed' (default 'mixed'), autoScanInterval?: number (default 0) }`
+Body: `{ name: string (1-120 chars), type?: 'image'|'video'|'mixed' (default 'mixed') }`
 
 Response: `201` + `LibraryWithStats`.
 
@@ -110,11 +112,14 @@ Remove the custom cover (falls back to auto/media cover). Response: `LibraryWith
 ## Folders
 
 ### `POST /api/libraries/:id/folders`
-Attach a filesystem folder to a library (must exist and be a directory; duplicates rejected with
-`409`). Body: `{ path: string }`. Response: `201` + `Folder`.
+Attach a filesystem folder to a library. It must exist and be a directory. `409` if it is already
+attached, or if it contains or lies inside a folder of another library. It is not scanned until
+`POST /api/libraries/:id/scan` or the next scheduled scan. Body: `{ path: string }`. Response: `201` + `Folder`.
 
 ### `DELETE /api/folders/:id`
-Detach a folder and delete all indexed media under it (and their tags/thumbnails). Response:
+Detach a folder and delete all indexed media under it (and their tags/thumbnails), except what another
+folder of the library still covers. Nothing on disk is touched. Like deleting a library, it answers when
+it is done, which can take a minute for 100,000 files; the server keeps answering meanwhile. Response:
 `{ ok: true }`.
 
 ---
@@ -131,7 +136,7 @@ Query params:
 | `type` | `'image'\|'video'` | filter by type |
 | `tags` | comma-separated string | AND match on tag names; an old name merged into another tag matches the target |
 | `liked` | number | `1` filters to liked only |
-| `q` | string | matches filename or tag name from the start of a word; a merged tag's old name also finds its target |
+| `q` | string | matches the filename, the folders below the library's own, and tag names. Every word must match, in any order, from the start of a word; `"quoted words"` must sit next to each other; Chinese and Japanese match anywhere. A merged tag's old name also finds its target |
 | `describe` | string | search by description (max 500 chars): ranks by CLIP image-embedding similarity to the text instead of `sort`, `dir` and `seed`; combines with every other filter. Blank is ignored |
 | `sort` | `'recent'\|'name'\|'random'` | default `recent` |
 | `dir` | `'asc'\|'desc'` | default depends on `sort` |
@@ -360,7 +365,7 @@ Manually trigger scheduled job types immediately.
 
 Body: `{ scope: 'global' | { libraryId: number }, jobType?: 'scan'|'tag'|'hash'|'cleanup'|'backup' }`
 
-Response: `{ ok: true }`.
+Response: `{ ok: true, started: number }`: how many jobs were started, 0 when there was nothing to do.
 
 ## Job Schedules
 
@@ -400,8 +405,10 @@ Update one or more settings. Body: `Record<string, string>` — keys must be one
 `DEFAULTS` in `apps/server/src/lib/settings.ts` other than `tagger_model` (for example
 `ai_tagging_enabled`, `confidence_threshold` and `confidence_threshold_character` (percent, general
 and character tags), `discover_enabled`, `backup_keep`, `character_detection_enabled`,
-`semantic_search_enabled`, `ui_style`); an unknown key returns `400` and nothing in the request is
-saved. Toggling `gifs_as_videos` enqueues a GIF reclassification job. Response: `Settings`.
+`semantic_search_enabled`, `ui_style`); an unknown key or a value the setting does not accept
+returns `400` and nothing in the request is saved. Switches take `0` or `1`, thresholds 5 to 100,
+`downloader_concurrency` 1 to 8, `backup_keep` 1 to 1000, `accent_color` `#rrggbb` and `ui_style`
+`glass` or `classic`. Toggling `gifs_as_videos` enqueues a GIF reclassification job. Response: `Settings`.
 
 ## System
 
@@ -411,12 +418,13 @@ Response (`SystemInfo`): `{ version, mediaCount, mediaBytes, dbBytes, thumbBytes
 
 ### `GET /api/system/storage`
 Response (`StorageInfo`): `{ current, home, local, usingHome, locked }` — where the data dir resolved
-to this boot, the two candidates, and whether `server.dataDir` in `sakuya.config.json` pins it.
+to this boot, the two candidates, and what pins it: `'config'` (`server.dataDir` in
+`sakuya.config.json`), `'desktop'` (the desktop app) or `false`.
 
 ### `POST /api/system/storage/migrate`
 Body: `{ target: 'home' | 'local' }`. Closes the DB, copies the whole data dir to the target, deletes
 the original, responds `{ movedTo }`, then exits the process — the new location is only picked up on
-restart. 400 if `server.dataDir` is set, the target is already in use, or a database already exists
+restart. 400 if the location is pinned, the target is already in use, or a database already exists
 there.
 
 ### `POST /api/system/clear-thumbnails`
