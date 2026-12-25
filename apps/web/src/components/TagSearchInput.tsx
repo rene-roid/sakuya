@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Search, TextSearch } from 'lucide-react';
@@ -54,6 +54,7 @@ export function TagSearchInput({
   const inputRef = useRef<HTMLInputElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<{ top: number; left: number; width: number } | null>(null);
+  const listId = useId();
 
   // Tags never contain a space or a comma, so either character closes off whatever was
   // typed before it as literal free text. Only the token after the last one is a tag
@@ -171,6 +172,11 @@ export function TagSearchInput({
           onBlur={() => setTimeout(() => setFocused(false), 120)}
           placeholder={describing ? 'Describe a picture…' : showChips && tags.length > 0 ? '' : placeholder}
           aria-label={describing ? 'Search by description' : placeholder}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={showDropdown}
+          aria-controls={showDropdown ? listId : undefined}
+          aria-activedescendant={showDropdown && highlight >= 0 ? `${listId}-${highlight}` : undefined}
           className="min-w-[80px] flex-1 bg-transparent text-[13px] text-zinc-100 outline-none placeholder:text-zinc-500"
         />
         {describe && (
@@ -198,12 +204,18 @@ export function TagSearchInput({
         anchor &&
         createPortal(
           <div
+            id={listId}
+            role="listbox"
+            aria-label="Tags"
             style={{ top: anchor.top, left: anchor.left, width: anchor.width }}
             className="fixed z-[97] overflow-hidden rounded-lg border border-line-hover bg-zinc-900 shadow-[0_8px_24px_rgba(0,0,0,0.5)] glass:rounded-panel glass:border-white/12 glass:bg-[#18181b]/95 glass:p-1 glass:shadow-[0_24px_64px_rgba(0,0,0,0.5)] glass:backdrop-blur-xl"
           >
             {visible.map((s, i) => (
               <div
                 key={s.name}
+                id={`${listId}-${i}`}
+                role="option"
+                aria-selected={i === highlight}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   commit(s.name);

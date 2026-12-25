@@ -34,7 +34,7 @@ export function BulkTagDialog({
   const [category, setCategory] = useState<TagCategory>('user');
   const [confirming, setConfirming] = useState(false);
 
-  const { data: present } = useQuery({
+  const { data: present, error: presentError } = useQuery({
     queryKey: ['tags-summary', ids.join(',')],
     queryFn: () => api.tagsSummary(ids),
     enabled: ids.length > 0,
@@ -123,16 +123,24 @@ export function BulkTagDialog({
 
       <div className="mb-1.5 mt-5 text-xs font-bold tracking-[0.4px] text-zinc-500">REMOVE</div>
       <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-line bg-zinc-900/40 p-2">
-        {(present ?? []).length === 0 && (
-          <div className="px-1 py-2 text-[11.5px] text-zinc-600">No tags on the selected files.</div>
+        {!present?.length && (
+          <div className="px-1 py-2 text-[11.5px] text-zinc-600">
+            {present
+              ? 'No tags on the selected files.'
+              : presentError
+                ? `Their tags could not be loaded: ${presentError.message}`
+                : 'Loading their tags…'}
+          </div>
         )}
         <div className="flex flex-wrap gap-1.5">
           {(present ?? []).map((tag) => {
             const staged = remove.includes(tag.name);
             return (
-              <div
+              <button
+                type="button"
                 key={tag.name}
                 title={tag.name}
+                aria-pressed={staged}
                 onClick={() => setRemove((prev) => (staged ? prev.filter((t) => t !== tag.name) : [...prev, tag.name]))}
                 className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-semibold ${
                   staged
@@ -143,7 +151,7 @@ export function BulkTagDialog({
                 <TagName tag={tag} />
                 <span className={staged ? 'text-rose-400/70' : 'text-zinc-500'}>{tag.count}</span>
                 {staged && <X size={11} />}
-              </div>
+              </button>
             );
           })}
         </div>

@@ -66,7 +66,7 @@ type MediaFilterQuery = z.infer<typeof filterSchema>;
 /** The bare filename a client asked to rename to, or null when it names no file. */
 function safeFilename(filename: string): string | null {
   const name = path.basename(filename.trim());
-  return name && name !== '.' && name !== '..' ? name : null;
+  return name && name !== '.' && name !== '..' && !name.includes('\0') ? name : null;
 }
 
 /**

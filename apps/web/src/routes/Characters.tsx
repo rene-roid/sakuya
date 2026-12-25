@@ -8,6 +8,7 @@ import { characterLabelText, characterTag } from '../lib/characters';
 import { useJobs } from '../hooks/useJobs';
 import { settingLink } from '../lib/settingLinks';
 import { ProgressBar } from './settings/JobHistory';
+import { LoadError } from '../components/LoadError';
 import { TagName } from '../components/TagName';
 import { toast, toastError } from '../components/Toast';
 import { Crop, invalidateCharacters, NamePicker } from '../components/characters/NamePicker';
@@ -33,7 +34,7 @@ export function Characters() {
   const job = useCharacterJob();
   const status = useCharacterStatus(!!job);
   const [showHidden, setShowHidden] = useState(false);
-  const { data } = useQuery({
+  const { data, error, refetch } = useQuery({
     queryKey: ['characters', 'all'],
     queryFn: () => api.characters(true),
     refetchInterval: job ? 5000 : false,
@@ -90,6 +91,7 @@ export function Characters() {
       </div>
 
       <StatusPanel status={status} job={job} empty={!!empty} />
+      {error && !data && <LoadError error={error} onRetry={refetch} />}
 
       {(named.length > 0 || tagOnly.length > 0) && (
         <Section title="Named" count={named.length + tagOnly.length}>

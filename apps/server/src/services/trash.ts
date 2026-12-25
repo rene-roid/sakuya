@@ -12,13 +12,15 @@ import type {
 } from '@sakuya/shared';
 import { sqlite } from '../db';
 import { DATA_DIR } from '../lib/config';
-import { chunkIds, type MediaRow } from '../lib/mediaByIds';
+import { chunkIds, mediaRowsByIds, type MediaRow } from '../lib/mediaByIds';
+import { isUnder } from '../lib/paths';
 import { removeMediaRows } from './mediaRemoval';
 import { sidecarOnDisk } from './sidecar';
 import { linkTag, recomputeImplied } from './tagRelations';
 import { refreshUsageCounts, upsertTag } from './tagger';
 import { thumbPathFor } from './thumbnailer';
 import { transcodePathFor } from './transcoder';
+import { fileIdOf, unmountedFolder } from './unmounted';
 import { spritePathFor } from './videoSprite';
 
 export const TRASH_DIR = path.join(DATA_DIR, 'trash');
@@ -46,10 +48,23 @@ export class TrashError extends Error {
 
 type Rename = (from: string, to: string) => Promise<void>;
 
+/** Flush a file, or a folder's own entries, to the disk. Best effort: Windows and some network mounts refuse. */
+async function sync(target: string): Promise<void> {
+  try {
+    const handle = await fsp.open(target, 'r');
+    await handle.sync().finally(() => handle.close());
+  } catch {}
+}
+
+/** Where a copy to `to` is written until it is whole. Hidden, so a scan skips one a crash left behind. */
+const partialPath = (to: string) =>
+  path.join(path.dirname(to), `.${Bun.hash(path.basename(to)).toString(36)}.sakuya-partial`);
+
 /**
  * rename(), or copy then unlink when the two paths sit on different filesystems (EXDEV), which is
  * the usual case for a library on another drive. The copy keeps the original mtime so a rescan of
- * a restored file doesn't take it for a changed one.
+ * a restored file doesn't take it for a changed one. It takes its final name once it is whole and on the
+ * disk, and only then does the original go.
  */
 export async function moveFile(from: string, to: string, rename: Rename = fsp.rename): Promise<void> {
   try {
@@ -59,13 +74,42 @@ export async function moveFile(from: string, to: string, rename: Rename = fsp.re
     if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
   }
   const stat = await fsp.stat(from);
-  await fsp.copyFile(from, to, fs.constants.COPYFILE_EXCL);
+  const partial = partialPath(to);
   try {
-    await fsp.utimes(to, stat.atime, stat.mtime);
+    await fsp.copyFile(from, partial);
+    await fsp.utimes(partial, stat.atime, stat.mtime);
+    await sync(partial);
+    if (fs.existsSync(to)) throw new Error(`${to} already exists`);
+    await fsp.rename(partial, to);
+  } catch (err) {
+    await fsp.rm(partial, { force: true });
+    throw err;
+  }
+  await sync(path.dirname(to));
+  try {
     await fsp.unlink(from);
   } catch (err) {
+    // Gone already: what is at `to` is the only copy left.
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
     await fsp.rm(to, { force: true });
     throw err;
+  }
+}
+
+/** Whether `copy` holds nothing `original` doesn't: the same bytes, or the first part of them. */
+async function isCopyOf(copy: string, original: string): Promise<boolean> {
+  const [a, b] = await Promise.all([fsp.open(copy), fsp.open(original)]);
+  try {
+    const [bufA, bufB] = [Buffer.alloc(1 << 20), Buffer.alloc(1 << 20)];
+    for (let at = 0; ; ) {
+      const { bytesRead } = await a.read(bufA, 0, bufA.length, at);
+      if (!bytesRead) return true;
+      const other = await b.read(bufB, 0, bytesRead, at);
+      if (other.bytesRead !== bytesRead || bufA.compare(bufB, 0, bytesRead, 0, bytesRead)) return false;
+      at += bytesRead;
+    }
+  } finally {
+    await Promise.all([a.close(), b.close()]);
   }
 }
 
@@ -147,11 +191,37 @@ function derivedFiles(id: number, dir: string): [live: string, trashed: string][
   ];
 }
 
-const insertTrash = () =>
-  sqlite.prepare(
+/** What goes to the trash with a file that is already in the entry `dir`. */
+async function trashCompanions(row: Pick<MediaRow, 'id' | 'path'>, dir: string, snap: Snapshot): Promise<void> {
+  for (const [live, trashed] of derivedFiles(row.id, dir)) await moveIfPresent(live, trashed);
+  const sidecar = sidecarOnDisk(row.path);
+  if (sidecar && (await moveIfPresent(sidecar, path.join(TRASH_DIR, dir, DERIVED, SIDECAR)))) {
+    snap.sidecar = path.basename(sidecar);
+  }
+}
+
+interface Trashed {
+  row: Pick<MediaRow, 'id' | 'libraryId' | 'filename' | 'type' | 'sizeBytes' | 'path'>;
+  dir: string;
+  snap: Snapshot;
+}
+
+/** Take the rows of `ids` out of the library, and record in the same step the ones whose file is in the trash. */
+async function recordTrashed(ids: number[], trashed: Trashed[], at: number): Promise<void> {
+  const byId = new Map(trashed.map((entry) => [entry.row.id, entry]));
+  const insert = sqlite.prepare(
     `INSERT INTO trash (media_id, library_id, filename, type, size_bytes, original_path, trashed_path, trashed_at, media_json)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
+  await removeMediaRows(ids, (part) => {
+    for (const id of part) {
+      const entry = byId.get(id);
+      if (!entry) continue;
+      const { row, dir, snap } = entry;
+      insert.run(id, row.libraryId, row.filename, row.type, row.sizeBytes, row.path, dir, at, JSON.stringify(snap));
+    }
+  });
+}
 
 export interface TrashOutcome {
   /** Ids whose rows are gone: moved to the trash, or already missing from disk. */
@@ -160,15 +230,30 @@ export interface TrashOutcome {
 }
 
 /**
+ * Why a row's file can't be told to be gone, or null when it can. One on a drive that isn't mounted, or in a
+ * folder the server can't read right now, still exists.
+ */
+function unreachable(row: MediaRow, err: unknown): string | null {
+  const { code, message } = err as NodeJS.ErrnoException;
+  if (code !== 'ENOENT' && code !== 'ENOTDIR') return message;
+  const roots = sqlite.query('SELECT path FROM folders WHERE library_id = ?').all(row.libraryId) as { path: string }[];
+  for (const root of roots.filter((r) => isUnder(row.path, r.path))) {
+    const away = fs.existsSync(root.path) ? unmountedFolder(row, root.path) : root.path;
+    if (away) return `${away} looks like a drive that isn't connected`;
+  }
+  return null;
+}
+
+/**
  * Delete media by moving each file into `<dataDir>/trash/<entry>/` and dropping its rows. A file
  * that is already gone from disk just loses its row, as before. A file that can't be moved (a
- * read-only folder, say) keeps its row and is reported as failed, rather than vanishing from the
- * library while it stays on disk.
+ * read-only folder, say) or reached keeps its row and is reported as failed, rather than vanishing from
+ * the library while it stays on disk.
  */
 export async function trashMedia(rows: MediaRow[], now: number = Date.now()): Promise<TrashOutcome> {
   const claimed: string[] = [];
   try {
-    return await moveToTrash(rows, now, claimed);
+    return await moveToTrash([...new Map(rows.map((row) => [row.id, row])).values()], now, claimed);
   } finally {
     for (const dir of claimed) busy.delete(dir);
   }
@@ -178,13 +263,17 @@ async function moveToTrash(rows: MediaRow[], now: number, claimed: string[]): Pr
   if (!rows.length) return { removed: [], failed: [] };
   fs.mkdirSync(TRASH_DIR, { recursive: true });
   const snapshots = new Map(rows.map((row) => [row.id, snapshot(row.id)]));
-  const moved: { row: MediaRow; dir: string }[] = [];
+  const moved: Trashed[] = [];
   const gone: number[] = [];
   const failed: BulkFailure[] = [];
 
   const trashOne = async (row: MediaRow) => {
-    if (!fs.existsSync(row.path)) {
-      gone.push(row.id);
+    try {
+      await fsp.access(row.path);
+    } catch (err) {
+      const reason = unreachable(row, err);
+      if (reason) failed.push({ id: row.id, error: `Could not move to trash: ${reason}` });
+      else gone.push(row.id);
       return;
     }
     const dir = freshTrashDir(row.id, now, claimed);
@@ -196,12 +285,9 @@ async function moveToTrash(rows: MediaRow[], now: number, claimed: string[]): Pr
       failed.push({ id: row.id, error: `Could not move to trash: ${(err as Error).message}` });
       return;
     }
-    for (const [live, trashed] of derivedFiles(row.id, dir)) await moveIfPresent(live, trashed);
-    const sidecar = sidecarOnDisk(row.path);
-    if (sidecar && (await moveIfPresent(sidecar, path.join(abs, DERIVED, SIDECAR)))) {
-      snapshots.get(row.id)!.sidecar = path.basename(sidecar);
-    }
-    moved.push({ row, dir });
+    const snap = snapshots.get(row.id)!;
+    await trashCompanions(row, dir, snap);
+    moved.push({ row, dir, snap });
   };
   // A few at a time: one by one, a 500-item delete spent most of its time waiting on each rename.
   let next = 0;
@@ -211,24 +297,14 @@ async function moveToTrash(rows: MediaRow[], now: number, claimed: string[]): Pr
     }),
   );
 
-  const pending = new Map(moved.map((m) => [m.row.id, m]));
-  const ids = [...pending.keys(), ...gone];
+  const ids = [...moved.map((m) => m.row.id), ...gone];
   try {
-    const insert = insertTrash();
-    await removeMediaRows(ids, (part) => {
-      for (const id of part) {
-        const entry = pending.get(id);
-        if (!entry) continue;
-        const { row, dir } = entry;
-        const json = JSON.stringify(snapshots.get(id));
-        insert.run(id, row.libraryId, row.filename, row.type, row.sizeBytes, row.path, dir, now, json);
-      }
-    });
+    await recordTrashed(ids, moved, now);
   } catch (err) {
-    for (const { row, dir } of moved) {
+    for (const { row, dir, snap } of moved) {
       // Steps before the failed one are in the trash for good, with their rows.
       if (sqlite.query('SELECT 1 FROM trash WHERE trashed_path = ?').get(dir)) continue;
-      await putBack(row.id, row.path, dir, snapshots.get(row.id)!.sidecar).catch((e) =>
+      await putBack(row.id, row.path, dir, snap.sidecar).catch((e) =>
         console.error(`[sakuya] could not put ${row.path} back from the trash:`, e),
       );
     }
@@ -241,17 +317,24 @@ async function moveToTrash(rows: MediaRow[], now: number, claimed: string[]): Pr
 async function putBack(id: number, original: string, dir: string, sidecar: string | undefined): Promise<void> {
   const abs = path.join(TRASH_DIR, dir);
   await moveFile(path.join(abs, path.basename(original)), original);
-  for (const [live, trashed] of derivedFiles(id, dir)) await moveIfPresent(trashed, live);
-  if (sidecar) await moveIfPresent(path.join(abs, DERIVED, SIDECAR), path.join(path.dirname(original), sidecar));
+  await putDerivedBack(id, original, dir, sidecar);
   fs.rmSync(abs, { recursive: true, force: true });
 }
 
+/** Move what rode along in a trash entry back, except where something is already in its place. */
+async function putDerivedBack(id: number, original: string, dir: string, sidecar: string | undefined): Promise<void> {
+  const files = derivedFiles(id, dir);
+  if (sidecar) files.push([path.join(path.dirname(original), sidecar), path.join(TRASH_DIR, dir, DERIVED, SIDECAR)]);
+  for (const [live, trashed] of files) if (!fs.existsSync(live)) await moveIfPresent(trashed, live);
+}
+
 /**
- * Put back what a server killed in the middle of a delete had already moved. The rows still say those
- * files are in the library, so the next scan would drop their tags and likes, and "Empty trash" the
- * files. Runs at boot, before any job.
+ * Finish the deletes a killed server had only moved the files for. The rows still say those files are in the
+ * library, so the next scan would drop their tags and likes, and "Empty trash" the files. An entry whose
+ * file never left the library is cleared away: a copy that was cut short, or what a restore had yet to
+ * tidy up.
  */
-export async function recoverInterruptedDeletes(): Promise<void> {
+async function finishDeletes(): Promise<void> {
   const known = new Set(
     (sqlite.query('SELECT trashed_path AS dir FROM trash').all() as { dir: string }[]).map((r) => r.dir),
   );
@@ -259,21 +342,32 @@ export async function recoverInterruptedDeletes(): Promise<void> {
   // Named by freshTrashDir: <time>-<media id>[-<n>].
   const orphans = entries.filter((dir) => !known.has(dir) && !busy.has(dir) && /^[0-9a-z]+-\d+(-\d+)?$/.test(dir));
   for (const dir of orphans) busy.add(dir);
-  let restored = 0;
+  let finished = 0;
   for (const dir of orphans) {
     try {
-      const id = Number(dir.split('-')[1]);
-      const row = sqlite.query('SELECT path FROM media WHERE id = ?').get(id) as { path: string } | null;
-      if (!row || fs.existsSync(row.path) || !fs.existsSync(path.join(TRASH_DIR, dir, path.basename(row.path)))) continue;
-      await putBack(id, row.path, dir, `${path.basename(row.path)}.json`);
-      restored++;
+      const [time, id] = dir.split('-');
+      const row = mediaRowsByIds([Number(id)]).get(Number(id));
+      if (!row) continue;
+      const trashed = path.join(TRASH_DIR, dir, path.basename(row.path));
+      const sidecar = `${path.basename(row.path)}.json`;
+      if (!fs.existsSync(row.path)) {
+        if (!fs.existsSync(trashed)) continue;
+        const snap = snapshot(row.id);
+        await trashCompanions(row, dir, snap);
+        if (!snap.sidecar && fs.existsSync(path.join(TRASH_DIR, dir, DERIVED, SIDECAR))) snap.sidecar = sidecar;
+        await recordTrashed([row.id], [{ row, dir, snap }], parseInt(time, 36));
+        finished++;
+      } else if (!fs.existsSync(trashed) || (await isCopyOf(trashed, row.path))) {
+        await putDerivedBack(row.id, row.path, dir, sidecar);
+        fs.rmSync(path.join(TRASH_DIR, dir), { recursive: true, force: true });
+      }
     } catch (err) {
-      console.error(`[sakuya] could not put back ${dir} from an interrupted delete:`, err);
+      console.error(`[sakuya] could not finish the interrupted delete in ${dir}:`, err);
     } finally {
       busy.delete(dir);
     }
   }
-  if (restored) console.log(`[sakuya] put back ${restored} files from a delete that never finished`);
+  if (finished) console.log(`[sakuya] finished deleting ${finished} files a stopped server had only moved to the trash`);
 }
 
 interface TrashRow {
@@ -379,10 +473,11 @@ export async function restoreFromTrash(id: number): Promise<TrashRestoreResult> 
   }
 }
 
+const readSnapshot = (id: number) =>
+  JSON.parse((sqlite.query('SELECT media_json AS j FROM trash WHERE id = ?').get(id) as { j: string }).j) as Snapshot;
+
 async function restoreEntry(id: number, row: TrashRow): Promise<TrashRestoreResult> {
-  const snap = JSON.parse(
-    (sqlite.query('SELECT media_json AS j FROM trash WHERE id = ?').get(id) as { j: string }).j,
-  ) as Snapshot;
+  const snap = readSnapshot(id);
   if (!sqlite.query('SELECT 1 FROM libraries WHERE id = ?').get(row.library_id)) {
     throw new TrashError(
       409,
@@ -395,8 +490,65 @@ async function restoreEntry(id: number, row: TrashRow): Promise<TrashRestoreResu
   if (!fs.existsSync(source)) throw new TrashError(410, 'The file is missing from the trash folder');
 
   const target = freePath(row.original_path);
+  // Before the move: a server killed right after it finds here where the file went.
+  sqlite.query('UPDATE trash SET restoring_to = ? WHERE id = ?').run(target, id);
   await moveFile(source, target);
+  return bringBackRow(id, row, snap, target);
+}
 
+/**
+ * Finish the restores a killed server had only moved the file for. Left alone, the file is indexed as a
+ * new one and its likes, tags and boards stay in a trash entry that can no longer be restored.
+ */
+async function finishRestores(): Promise<void> {
+  const cut = sqlite
+    .query(
+      `SELECT ${ROW_COLUMNS}, restoring_to AS target FROM trash
+       WHERE restoring_to IS NOT NULL AND library_id IN (SELECT id FROM libraries)`,
+    )
+    .all() as (TrashRow & { target: string })[];
+  let finished = 0;
+  for (const { target, ...row } of cut) {
+    const source = trashedFilePath(row);
+    if (busy.has(row.trashed_path)) continue;
+    if (!fs.existsSync(target)) {
+      fs.rmSync(partialPath(target), { force: true });
+      continue;
+    }
+    if (sqlite.query('SELECT 1 FROM media WHERE path = ?').get(target)) continue;
+    busy.add(row.trashed_path);
+    try {
+      if (fs.existsSync(source)) {
+        // Copied to another drive, and killed before the one in the trash was deleted.
+        if (fs.statSync(source).size !== fs.statSync(target).size || !(await isCopyOf(source, target))) continue;
+        fs.rmSync(source);
+      }
+      await bringBackRow(row.id, row, readSnapshot(row.id), target);
+      finished++;
+    } catch (err) {
+      console.error(`[sakuya] could not finish restoring ${target}:`, err);
+    } finally {
+      busy.delete(row.trashed_path);
+    }
+  }
+  if (finished) console.log(`[sakuya] finished ${finished} restores from the trash that were cut short`);
+}
+
+let finishing: Promise<void> | null = null;
+
+/**
+ * Finish the deletes and restores a killed server left halfway. At boot, and before each scan: the drive a
+ * file was on may only be back by then, and a scan must not get to those files first.
+ */
+export function finishInterrupted(): Promise<void> {
+  finishing ??= finishRestores()
+    .then(finishDeletes)
+    .finally(() => (finishing = null));
+  return finishing;
+}
+
+/** The second half of a restore: the file is back at `target`, and now its rows and derived files follow. */
+async function bringBackRow(id: number, row: TrashRow, snap: Snapshot, target: string): Promise<TrashRestoreResult> {
   const idFree = !sqlite.query('SELECT 1 FROM media WHERE id = ?').get(row.media_id);
   const derived = path.join(TRASH_DIR, row.trashed_path, DERIVED);
   let mediaId = row.media_id;
@@ -404,7 +556,12 @@ async function restoreEntry(id: number, row: TrashRow): Promise<TrashRestoreResu
   try {
     sqlite.transaction(() => {
       const live = new Set((sqlite.query('PRAGMA table_info(media)').all() as { name: string }[]).map((c) => c.name));
-      const values: Record<string, unknown> = { ...snap.media, path: target, filename: path.basename(target) };
+      const values: Record<string, unknown> = {
+        ...snap.media,
+        path: target,
+        filename: path.basename(target),
+        file_id: snap.media.source === 'folder' ? fileIdOf(target, fs.statSync(target)) : null,
+      };
       if (!idFree) delete values.id;
       const columns = Object.keys(values).filter((c) => live.has(c));
       const inserted = sqlite
@@ -440,7 +597,7 @@ async function restoreEntry(id: number, row: TrashRow): Promise<TrashRestoreResu
       sqlite.query('DELETE FROM trash WHERE id = ?').run(id);
     })();
   } catch (err) {
-    await moveFile(target, source).catch(() => {});
+    await moveFile(target, trashedFilePath(row)).catch(() => {});
     throw err;
   }
 

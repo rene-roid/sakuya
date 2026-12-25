@@ -1,4 +1,6 @@
 @echo off
+rem "Run as administrator" starts in the Windows folder, not here.
+cd /d "%~dp0"
 
 where bun >nul 2>&1
 if %errorlevel% neq 0 (

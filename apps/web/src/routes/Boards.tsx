@@ -134,7 +134,7 @@ function BoardCard({ board }: { board: BoardWithStats }) {
             setName(board.name);
             setRenaming(true);
           }}
-          className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 opacity-0 hover:bg-white/10 hover:text-zinc-200 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+          className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 opacity-0 [@media(hover:none)]:h-8 [@media(hover:none)]:w-8 hover:bg-white/10 hover:text-zinc-200 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
         >
           <Pencil size={12} />
         </button>
@@ -142,7 +142,7 @@ function BoardCard({ board }: { board: BoardWithStats }) {
           title="Delete board"
           aria-label={`Delete ${board.name}`}
           onClick={() => setConfirmDelete(true)}
-          className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 opacity-0 hover:bg-rose-500/20 hover:text-rose-400 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+          className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 opacity-0 [@media(hover:none)]:h-8 [@media(hover:none)]:w-8 hover:bg-rose-500/20 hover:text-rose-400 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
         >
           <Trash2 size={12} />
         </button>

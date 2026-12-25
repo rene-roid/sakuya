@@ -1,5 +1,6 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { eq } from 'drizzle-orm';
@@ -334,6 +335,16 @@ test('a BMP, which sharp cannot read, is indexed with its size, a thumbnail and 
   expect(row.perceptualHash).not.toBeNull();
 });
 
+test('a .ts recording is indexed with its length and a thumbnail', async () => {
+  const { id, dir } = emptyLibrary('recordings');
+  const file = path.join(dir, 'recording.ts');
+  await run(FFMPEG_PATH, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x48:rate=10:duration=1', '-c:v', 'mpeg2video', file]);
+  await scan(id);
+  const [row] = rowsIn(id);
+  expect([row.type, row.width, Math.round(row.durationSeconds!)]).toEqual(['video', 64, 1]);
+  expect(row.thumbnailPath && fs.existsSync(row.thumbnailPath)).toBe(true);
+});
+
 test('a picture replaced on disk is read again, not taken from a cache', async () => {
   const { id, dir } = emptyLibrary('replaced');
   const file = path.join(dir, 'a.webp');
@@ -353,3 +364,141 @@ test('a picture replaced on disk is read again, not taken from a cache', async (
   // What the old picture was scanned for no longer counts.
   expect(sqlite.query('SELECT 1 FROM character_scans WHERE media_id = ?').get(row.id)).toBeNull();
 });
+
+/** Make the files of a library look last seen on a drive that is away, as other devices are out of reach here. */
+const seenOnDrive = (id: number, under = '') =>
+  sqlite
+    .query("UPDATE media SET file_id = '1:' || substr(file_id, instr(file_id, ':') + 1) + 1 WHERE library_id = ? AND path LIKE ?")
+    .run(id, `%${under}%`);
+
+test('a file saved into the folder of an unmounted drive does not cost the library what was on it', async () => {
+  const { id, dir, image } = emptyLibrary('download-into-the-gap');
+  for (let i = 0; i < 4; i++) await image(`old${i}.png`, `#0000${i}0`);
+  await scan(id);
+  const fileId = sqlite.query('SELECT file_id AS f FROM media WHERE path = ?');
+  const old0 = path.join(dir, 'old0.png');
+  const { dev, ino } = fs.statSync(old0);
+  expect(fileId.get(old0)).toEqual({ f: `${dev}:${ino}` });
+
+  const drive = `${dir}-drive`;
+  fs.renameSync(dir, drive);
+  fs.mkdirSync(dir);
+  seenOnDrive(id);
+  // More of them than there were on the drive: these are not its files.
+  for (let i = 0; i < 6; i++) await image(`download${i}.png`, `#ffff${i}0`);
+  for (let scans = 0; scans < 2; scans++) {
+    const job = await scan(id);
+    expect([job.status, rowsIn(id).length]).toEqual(['error', 10]);
+    expect(job.log).toContain('Kept 4 items');
+  }
+
+  // A library moved to another drive has its files with it, so there the missing one was deleted.
+  fs.rmSync(dir, { recursive: true });
+  fs.renameSync(drive, dir);
+  fs.rmSync(path.join(dir, 'old3.png'));
+  expect((await scan(id)).log).toContain('7 removed');
+  expect(rowsIn(id).map((r) => r.filename)).toEqual(['old0.png', 'old1.png', 'old2.png']);
+  expect(fileId.get(old0)).toEqual({ f: `${dev}:${ino}` });
+});
+
+test('a drive mounted inside the folder keeps its media when its own folder has files, or is gone', async () => {
+  const { id, dir, image } = emptyLibrary('nested-drive');
+  for (const sub of ['local', 'usb']) fs.mkdirSync(path.join(dir, sub));
+  for (const file of ['local/a.png', 'local/b.png', 'usb/c.png', 'usb/d.png']) {
+    await image(file, `#${Bun.hash(file).toString(16).slice(0, 6)}`);
+  }
+  await scan(id);
+  seenOnDrive(id, '/usb/');
+  for (const file of ['usb/c.png', 'usb/d.png', 'local/b.png']) fs.rmSync(path.join(dir, file));
+  await image('usb/stray.png', '#ffffff');
+  const job = await scan(id);
+  expect(job.log).toContain('1 removed');
+  expect(job.log).toContain(`Kept 2 items: their files under ${path.join(dir, 'usb')}`);
+  fs.rmSync(path.join(dir, 'usb'), { recursive: true });
+  await scan(id);
+  expect(rowsIn(id).map((r) => r.filename)).toEqual(['a.png', 'c.png', 'd.png']);
+});
+
+test('files deleted from a drive that came back under another number are pruned', async () => {
+  const { id, dir, image } = emptyLibrary('renumbered');
+  for (let i = 0; i < 5; i++) await image(`${i}.png`, `#00${i}000`);
+  await scan(id);
+  // The number changes with the port it is plugged into, or on every start; the inodes stay.
+  sqlite.query("UPDATE media SET file_id = '1' || substr(file_id, instr(file_id, ':')) WHERE library_id = ?").run(id);
+  for (let i = 1; i < 5; i++) fs.rmSync(path.join(dir, `${i}.png`));
+  const job = await scan(id);
+  expect([job.status, rowsIn(id).length]).toEqual(['done', 1]);
+});
+
+test('the first scan after an update still prunes what was deleted, unless nothing it knew is left', async () => {
+  const { id, dir, image } = emptyLibrary('before-file-ids');
+  for (let i = 0; i < 3; i++) await image(`${i}.png`, `#0${i}0000`);
+  await scan(id);
+  const forget = () => sqlite.query('UPDATE media SET file_id = NULL WHERE library_id = ?').run(id);
+  forget();
+  fs.rmSync(path.join(dir, '2.png'));
+  expect((await scan(id)).log).toContain('1 removed');
+  forget();
+  for (const file of ['0.png', '1.png']) fs.rmSync(path.join(dir, file));
+  await image('stray.png', '#ffffff');
+  for (let scans = 0; scans < 2; scans++) expect((await scan(id)).log).toContain('Kept 2 items');
+});
+
+test('a drive that goes while the scan is listing it keeps its media', async () => {
+  const { id, dir, image } = emptyLibrary('gone-mid-scan');
+  for (const sub of ['a', 'b', 'c']) {
+    fs.mkdirSync(path.join(dir, sub));
+    await image(`${sub}/${sub}.png`, `#0${sub}0`);
+  }
+  await scan(id);
+  const readdir = fsp.readdir;
+  let listed = 0;
+  const spy = spyOn(fsp, 'readdir').mockImplementation((async (...args: Parameters<typeof readdir>) => {
+    const entries = await readdir(...args);
+    if (String(args[0]).startsWith(dir) && ++listed === 2) fs.renameSync(dir, `${dir}-away`);
+    return entries;
+  }) as typeof readdir);
+  const job = await scan(id).finally(() => spy.mockRestore());
+  expect(job.status).toBe('error');
+  expect(rowsIn(id)).toHaveLength(3);
+});
+
+test('a library copied to another drive keeps its likes when the old, empty folder stays behind', async () => {
+  const { id, dir, image } = emptyLibrary('moved-to-a-new-drive');
+  await image('a.png', '#123456');
+  await scan(id);
+  const [row] = rowsIn(id);
+
+  const newDrive = `${dir}-new`;
+  fs.mkdirSync(newDrive);
+  fs.renameSync(path.join(dir, 'a.png'), path.join(newDrive, 'a.png'));
+  const long = new Date(Date.now() - 3_600_000);
+  fs.utimesSync(dir, long, long); // the mount point, older than anything indexed from the drive
+  db.insert(schema.folders).values({ libraryId: id, path: newDrive, createdAt: Date.now() }).run();
+  await scan(id);
+  expect(rowsIn(id).map((r) => [r.path, r.id])).toEqual([[path.join(newDrive, 'a.png'), row.id]]);
+});
+
+test('a playlist posing as a video does not make the server fetch what it points at', async () => {
+  const { id, dir } = emptyLibrary('playlist');
+  let hits = 0;
+  const elsewhere = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: () => {
+      hits++;
+      return new Response('x');
+    },
+  });
+  fs.writeFileSync(
+    path.join(dir, 'clip.mp4'),
+    `<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT10S"
+      profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period><AdaptationSet mimeType="video/mp4">
+      <Representation id="1" bandwidth="1000"><BaseURL>http://127.0.0.1:${elsewhere.port}/v.mp4</BaseURL>
+      <SegmentBase indexRange="0-100"><Initialization range="0-50"/></SegmentBase></Representation>
+      </AdaptationSet></Period></MPD>`,
+  );
+  await scan(id);
+  void elsewhere.stop(true);
+  expect(hits).toBe(0);
+}, 20_000);

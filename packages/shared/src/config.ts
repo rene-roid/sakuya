@@ -191,6 +191,9 @@ function parseConfig(raw: unknown, file: string, baseDir: string): { config: Sak
   };
 }
 
+/** Notepad and PowerShell put a byte order mark in front of UTF-8, which JSON has no place for. */
+const parseJson = (text: string): unknown => JSON.parse(text.replace(/^\uFEFF/, ''));
+
 // --- Docker overrides ------------------------------------------------------------------------
 
 /**
@@ -339,7 +342,7 @@ export function writeAuthConfig(file: string, auth: { enabled: boolean; secret: 
     mode = fs.statSync(file).mode & (auth.secret ? 0o600 : 0o777);
     let parsed: unknown;
     try {
-      parsed = JSON.parse(text);
+      parsed = parseJson(text);
     } catch (err) {
       // Never clobber a file someone is halfway through editing.
       throw new ConfigError(file, `is not valid JSON (${(err as Error).message}); fix it before changing the password`);
@@ -422,7 +425,7 @@ export function loadConfig({ env = process.env, create = false }: LoadOptions = 
   let raw: unknown = {};
   if (text !== null) {
     try {
-      raw = JSON.parse(text);
+      raw = parseJson(text);
     } catch (err) {
       throw new ConfigError(file, `is not valid JSON (${(err as Error).message})`);
     }

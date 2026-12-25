@@ -14,6 +14,7 @@ import { Crop, invalidateCharacters, NamePicker } from '../components/characters
 import { useNameCharacter, useRejectDetection } from '../components/characters/actions';
 import { MergeDialog } from '../components/characters/MergeDialog';
 import { gridFeed } from '../hooks/useMedia';
+import { pressable } from '../lib/pressable';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -229,6 +230,7 @@ function CharacterMedia({ id }: { id: number }) {
           onItemChange={setViewerId}
           onClose={() => setViewerId(null)}
           onNearEnd={grid.fetchNextPage}
+          hasMore={grid.hasNextPage && !grid.error}
         />
       )}
     </>
@@ -301,7 +303,7 @@ function FaceTile({
   return (
     <div
       className={`group relative min-w-0 ${busy ? 'opacity-40' : ''} ${pickingCover ? 'cursor-pointer' : ''}`}
-      onClick={pickingCover ? onPickCover : undefined}
+      {...(pickingCover ? { ...pressable(onPickCover), 'aria-label': 'Use this face as the cover' } : {})}
     >
       <Crop
         url={face.cropUrl}

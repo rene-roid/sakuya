@@ -13,6 +13,7 @@ import { toast, toastError } from '../components/Toast';
 import { Segmented, TYPE_OPTIONS } from '../components/Segmented';
 import { useSettings } from '../hooks/useSettings';
 import { settingLink } from '../lib/settingLinks';
+import { pressable } from '../lib/pressable';
 import { TastePanel } from '../components/TastePanel';
 import { Shelf } from '../components/Shelf';
 import { TagName } from '../components/TagName';
@@ -240,6 +241,7 @@ export function Discover() {
           onItemChange={setViewerId}
           onClose={() => setViewerId(null)}
           onNearEnd={feed.grid.fetchNextPage}
+          hasMore={feed.grid.hasNextPage && !feed.grid.error}
         />
       )}
     </div>
@@ -269,9 +271,9 @@ function MoreLikeThis({ id }: { id: number }) {
         {data && (
           <img
             src={mediaThumbUrl(data.source)}
-            alt=""
+            alt={`Open ${data.source.filename}`}
             className="h-10 w-10 flex-none cursor-pointer rounded-media border border-line object-cover"
-            onClick={() => setViewerId(data.source.id)}
+            {...pressable(() => setViewerId(data.source.id))}
           />
         )}
         <div className="min-w-0">

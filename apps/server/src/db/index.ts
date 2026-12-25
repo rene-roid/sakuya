@@ -2,10 +2,11 @@ import path from 'node:path';
 import { Database } from 'bun:sqlite';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { DATA_DIR, DB_PATH } from '../lib/config';
-import { relocateMovedUploads } from '../lib/storage';
+import { dropForeignLog, relocateMovedUploads } from '../lib/storage';
 import * as schema from './schema';
 import { phashBands, PHASH_BAND_COUNT } from '../lib/phashBands';
 
+dropForeignLog(DB_PATH);
 export const sqlite = new Database(DB_PATH, { create: true });
 sqlite.exec('PRAGMA journal_mode = WAL;');
 sqlite.exec('PRAGMA foreign_keys = ON;');
@@ -119,7 +120,8 @@ CREATE TABLE IF NOT EXISTS media (
   phash_b6 INTEGER,
   phash_b7 INTEGER,
   source_url TEXT,
-  sidecar_mtime INTEGER
+  sidecar_mtime INTEGER,
+  file_id TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS media_path_idx ON media(path);
 -- (library_id, created_at) rather than library_id alone: browsing a library sorts by created_at,
@@ -262,7 +264,8 @@ CREATE TABLE IF NOT EXISTS trash (
   original_path TEXT NOT NULL,
   trashed_path TEXT NOT NULL,
   trashed_at INTEGER NOT NULL,
-  media_json TEXT NOT NULL
+  media_json TEXT NOT NULL,
+  restoring_to TEXT
 );
 CREATE INDEX IF NOT EXISTS trash_trashed_at_idx ON trash(trashed_at);
 CREATE TABLE IF NOT EXISTS characters (
@@ -302,6 +305,8 @@ CREATE TABLE IF NOT EXISTS media_embeddings (
   embedding BLOB NOT NULL,
   created_at INTEGER NOT NULL
 );
+-- Counting the rows of a model through the table itself reads every embedding.
+CREATE INDEX IF NOT EXISTS media_embeddings_model_idx ON media_embeddings(model, created_at);
 -- Discover steering. Keyed by tag name rather than id: a cleanup prunes unused tag rows, and a
 -- mute has to survive the tag coming back on the next tag run.
 CREATE TABLE IF NOT EXISTS tag_preferences (
@@ -396,6 +401,10 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 49, sql: 'ALTER TABLE media ADD COLUMN thumb_at INTEGER' },
   // The search index held full paths; emptied here, it is rebuilt with searchPathSql() below.
   { version: 50, sql: 'DROP TABLE media_fts; CREATE VIRTUAL TABLE media_fts USING fts5(path, tags)' },
+  // Which file on which filesystem a row was last seen as: tells an unmounted drive from deleted files.
+  { version: 51, sql: 'ALTER TABLE media ADD COLUMN file_id TEXT' },
+  // Where a restore is putting the file, so one cut short by a killed server can be finished.
+  { version: 52, sql: 'ALTER TABLE trash ADD COLUMN restoring_to TEXT' },
 ];
 const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 const ADD_COLUMN = /^ALTER TABLE (\w+) ADD COLUMN (\w+)/i;

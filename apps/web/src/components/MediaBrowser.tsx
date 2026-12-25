@@ -79,6 +79,7 @@ export function MediaBrowser({
           onItemChange={setViewerId}
           onClose={() => setViewerId(null)}
           onNearEnd={media.grid.fetchNextPage}
+          hasMore={media.grid.hasNextPage && !media.grid.error}
         />
       )}
     </div>

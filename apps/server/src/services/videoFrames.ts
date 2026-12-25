@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { DATA_DIR } from '../lib/config';
-import { run, FFMPEG_PATH } from '../lib/run';
+import { run, FFMPEG_PATH, LOCAL_ONLY } from '../lib/run';
 import { computeDHash, hammingDistance } from './perceptualHash';
 
 /** Per-process scratch for extracted frames, inside the data dir so a boot can sweep what a crash left. */
@@ -93,6 +93,7 @@ export async function withVideoFrames<T>(
           '1',
           '-ss',
           t.toFixed(2),
+          ...LOCAL_ONLY,
           '-i',
           sourcePath,
           '-frames:v',

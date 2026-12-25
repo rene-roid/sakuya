@@ -74,7 +74,7 @@ export function SelectionBar({
   });
   const selected: Media[] = rows ?? [];
 
-  const { data: boards } = useQuery({
+  const { data: boards, error: boardsError } = useQuery({
     queryKey: ['boards'],
     queryFn: api.boards,
     enabled: action === 'boards',
@@ -281,7 +281,8 @@ export function SelectionBar({
           />
         ) : (
           <BoardPicker
-            boards={boards ?? []}
+            boards={boards}
+            error={boardsError}
             onPick={setBoardTarget}
             onCancel={close}
           />
@@ -402,10 +403,12 @@ function LoadingDialog({ error, onCancel }: { error: Error | null; onCancel: () 
 
 function BoardPicker({
   boards,
+  error,
   onPick,
   onCancel,
 }: {
-  boards: { id: number; name: string; itemCount: number }[];
+  boards: { id: number; name: string; itemCount: number }[] | undefined;
+  error: Error | null;
   onPick: (board: { id: number; name: string }) => void;
   onCancel: () => void;
 }) {
@@ -428,10 +431,16 @@ function BoardPicker({
     >
       <div className="mb-3 text-[15px] font-bold">Add to board</div>
       <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-line bg-zinc-900/40">
-        {boards.length === 0 && (
-          <div className="px-3 py-3 text-[11.5px] text-zinc-600">No boards yet — create one below.</div>
+        {!boards?.length && (
+          <div className="px-3 py-3 text-[11.5px] text-zinc-600">
+            {boards
+              ? 'No boards yet — create one below.'
+              : error
+                ? `Your boards could not be loaded: ${error.message}`
+                : 'Loading your boards…'}
+          </div>
         )}
-        {boards.map((board) => (
+        {boards?.map((board) => (
           <button
             type="button"
             key={board.id}

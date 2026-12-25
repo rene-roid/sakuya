@@ -29,3 +29,8 @@ test('a describe search reads back trimmed, and a blank one is no search', () =>
     'tags=solo&describe=a+cat',
   );
 });
+
+test('a value the server would refuse counts as absent, instead of leaving only an error on the page', () => {
+  const defaults = parseFilters(new URLSearchParams());
+  expect(parseFilters(new URLSearchParams('sort=foo&dir=up&type=audio&library=abc'))).toEqual(defaults);
+});

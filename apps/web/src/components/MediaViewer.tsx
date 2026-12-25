@@ -50,7 +50,10 @@ interface MediaViewerProps {
   itemId: number;
   onItemChange: (id: number) => void;
   onClose: () => void;
+  /** Asked for the next page while the open item is near the end of `items`. */
   onNearEnd?: () => void;
+  /** There is a next page: the last item waits for it instead of going round to the first. */
+  hasMore?: boolean;
 }
 
 // Actual .gif files can't be decoded by an HTML5 <video> element even when classified as a video
@@ -107,7 +110,7 @@ function useFitSize(width: number | null, height: number | null) {
 /** How long an item stays open before its details are fetched. */
 const SETTLE_MS = 150;
 
-export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }: MediaViewerProps) {
+export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd, hasMore }: MediaViewerProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
@@ -334,17 +337,23 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
   const step = useCallback(
     (dir: number) => {
       if (!items.length) return;
-      setJumpItem(null);
-      setPreviousPanelId(null);
       // Once the open item has left the list, its successor has slid into its old slot.
       let next = index >= 0 ? index + dir : dir > 0 ? lastListed.index : lastListed.index - 1;
+      if (next >= items.length && hasMore) return;
+      setJumpItem(null);
+      setPreviousPanelId(null);
       if (next < 0) next = items.length - 1;
       if (next >= items.length) next = 0;
       onItemChange(items[next].id);
-      if (items.length - next < 10) onNearEnd?.();
     },
-    [index, lastListed.index, items, onItemChange, onNearEnd],
+    [index, lastListed.index, items, onItemChange, hasMore],
   );
+
+  // Not only on a step: the last item can be the one opened, or a held arrow key can outrun the reply.
+  const nearEnd = items.length - (index >= 0 ? index : lastListed.index) <= 10;
+  useEffect(() => {
+    if (nearEnd) onNearEnd?.();
+  }, [nearEnd, onNearEnd]);
 
   useEffect(() => {
     // A dialog opened from the viewer handles its own keys.
@@ -426,7 +435,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
     onSuccess: (_reply, id) => {
       mediaRemoved(queryClient, id);
       toast('Moved to Trash');
-      onClose();
+      if (id === item.id) onClose();
     },
     onError: (err: Error) => {
       setShowDeleteConfirm(false);
@@ -553,7 +562,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
         )}
       </div>
       <div className="w-full flex-none overflow-y-auto border-t border-line bg-surface p-[18px] sm:w-[340px] sm:border-l sm:border-t-0 sm:p-[22px]">
-        <div className="mb-0.5 flex items-center gap-1.5">
+        <div className="mb-0.5 flex items-center gap-1.5 [@media(hover:none)]:-mr-2">
           {renaming ? (
             <input
               autoFocus
@@ -574,7 +583,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
             </span>
           )}
           <button
-            className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 hover:bg-white/10 hover:text-zinc-200"
+            className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 [@media(hover:none)]:h-8 [@media(hover:none)]:w-8 hover:bg-white/10 hover:text-zinc-200"
             onClick={() => {
               setRenameValue(shown.filename);
               setRenaming(true);
@@ -584,7 +593,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
             <Pencil size={12} />
           </button>
           <button
-            className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 hover:bg-rose-500/20 hover:text-rose-400"
+            className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 [@media(hover:none)]:h-8 [@media(hover:none)]:w-8 hover:bg-rose-500/20 hover:text-rose-400"
             onClick={() => setShowDeleteConfirm(true)}
             title="Move to Trash"
           >
@@ -593,21 +602,21 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
         </div>
         <div className="mb-[18px] text-xs text-zinc-500">{item.libraryName}</div>
         <div className="mb-[22px] flex flex-col gap-[9px]">
-          <div className="flex justify-between gap-3 text-[12.5px]">
+          <div className="flex items-center justify-between gap-3 text-[12.5px]">
             <span className="flex-none text-zinc-500">Path</span>
-            <span className="flex min-w-0 items-center gap-1.5">
+            <span className="flex min-w-0 items-center gap-1.5 [@media(hover:none)]:-my-1.5 [@media(hover:none)]:-mr-2">
               <span className="truncate text-right font-mono text-[11.5px] text-zinc-300" title={shown.path}>
                 {shown.path}
               </span>
               <button
-                className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 hover:bg-white/10 hover:text-zinc-200"
+                className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 [@media(hover:none)]:h-8 [@media(hover:none)]:w-8 hover:bg-white/10 hover:text-zinc-200"
                 onClick={() => copyText(shown.path).then(() => toast('Path copied'), toastError)}
                 title="Copy path"
               >
                 <Copy size={13} />
               </button>
               <button
-                className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 hover:bg-white/10 hover:text-zinc-200"
+                className="flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded text-zinc-500 [@media(hover:none)]:h-8 [@media(hover:none)]:w-8 hover:bg-white/10 hover:text-zinc-200"
                 onClick={() => api.revealMedia(item.id).catch(toastError)}
                 title="Show in file explorer"
               >
@@ -631,7 +640,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
         <div className="mb-2 flex items-center gap-3">
           <div className="mr-auto text-xs font-bold tracking-[0.4px] text-zinc-500">TAGS</div>
           <button
-            className="flex items-center gap-1 cursor-pointer text-[11.5px] font-semibold text-zinc-400 hover:text-zinc-100"
+            className="flex items-center gap-1 cursor-pointer text-[11.5px] font-semibold [@media(hover:none)]:-my-2 [@media(hover:none)]:py-2 text-zinc-400 hover:text-zinc-100"
             title="Items that look like this one or share its tags"
             onClick={() => {
               handleClose();
@@ -642,7 +651,7 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd }:
             More like this
           </button>
           <button
-            className="flex items-center gap-1 cursor-pointer text-[11.5px] font-semibold text-accent hover:opacity-80"
+            className="flex items-center gap-1 cursor-pointer text-[11.5px] font-semibold [@media(hover:none)]:-my-2 [@media(hover:none)]:py-2 text-accent hover:opacity-80"
             onClick={() => api.retag(item.id).then(() => toast('Re-tagging with AI…'), toastError)}
           >
             <RotateCw size={13} />
@@ -766,14 +775,14 @@ function BoardsSection({ mediaId, boards }: { mediaId: number; boards: Board[] }
         {boards.map((board) => (
           <div
             key={board.id}
-            className="flex items-center gap-[5px] rounded-full bg-zinc-800 py-1 pl-2.5 pr-[5px] text-xs text-zinc-200"
+            className="flex items-center gap-[5px] rounded-full bg-zinc-800 py-1 pl-2.5 pr-[5px] text-xs text-zinc-200 [@media(hover:none)]:py-0.5 [@media(hover:none)]:pr-1"
           >
             <Link to={`/boards/${board.id}`} className="cursor-pointer hover:underline">
               {board.name}
             </Link>
             <button
               title="Remove from board"
-              className="flex h-[15px] w-[15px] cursor-pointer items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
+              className="flex h-[15px] w-[15px] cursor-pointer items-center justify-center rounded-full bg-white/10 [@media(hover:none)]:h-6 [@media(hover:none)]:w-6 hover:bg-white/20"
               onClick={() => removeMutation.mutate(board.id)}
             >
               <X size={11} />
@@ -895,7 +904,7 @@ function TagPill({
   return (
     <div
       title={`${tag.name} · ${tag.confidence != null ? `${tag.source} ${(tag.confidence * 100).toFixed(0)}%` : tag.source}`}
-      className={`relative flex min-w-0 max-w-full items-center gap-[5px] rounded-full py-1 pl-2.5 pr-[5px] text-xs ${categoryClasses(tag.category)} ${
+      className={`relative flex min-w-0 max-w-full items-center gap-[5px] rounded-full py-1 pl-2.5 pr-[5px] text-xs [@media(hover:none)]:py-0.5 [@media(hover:none)]:pr-1 ${categoryClasses(tag.category)} ${
         // Added by an implication, so it goes away with the tag that implies it.
         tag.source === 'implied' ? 'outline-1 -outline-offset-1 outline-dashed outline-white/30' : ''
       }`}
@@ -904,7 +913,7 @@ function TagPill({
         <TagName tag={tag} />
       </button>
       <button
-        className="flex h-[15px] w-[15px] flex-none cursor-pointer items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
+        className="flex h-[15px] w-[15px] flex-none cursor-pointer items-center justify-center rounded-full bg-white/10 [@media(hover:none)]:h-6 [@media(hover:none)]:w-6 hover:bg-white/20"
         onClick={(e) => {
           // Grows towards the side of the panel that has room for it.
           const pill = e.currentTarget.parentElement!;
@@ -918,7 +927,7 @@ function TagPill({
         <ChevronDown size={11} />
       </button>
       <button
-        className="flex h-[15px] w-[15px] flex-none cursor-pointer items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
+        className="flex h-[15px] w-[15px] flex-none cursor-pointer items-center justify-center rounded-full bg-white/10 [@media(hover:none)]:h-6 [@media(hover:none)]:w-6 hover:bg-white/20"
         onClick={onRemove}
         aria-label={`Remove ${tag.name}`}
         title="Remove tag"

@@ -27,7 +27,8 @@ function count(sql: string, ...params: SQLQueryBindings[]): number {
 }
 
 const embeddedCount = () => count('SELECT COUNT(*) AS c FROM media_embeddings WHERE model = ?', CLIP_MODEL_ID);
-const pendingCount = () => count(`SELECT COUNT(*) AS c FROM media m WHERE ${PENDING}`, CLIP_MODEL_ID);
+/** An embedding goes when its media does, so what is left over is what has none. */
+const pendingCount = () => count('SELECT COUNT(*) AS c FROM media') - embeddedCount();
 
 export function semanticStatus(): SemanticStatus {
   const downloading = clipModelsDownloading();
@@ -105,10 +106,14 @@ const INDEX_IDLE_MS = 5 * 60_000;
 
 /** Changes whenever a row is added, replaced or deleted (a cascade from media included). */
 function indexKey(): string {
+  // One subquery each: MAX() next to another aggregate reads every row instead of the index's last.
   const r = sqlite
-    .query('SELECT COUNT(*) AS c, MAX(media_id) AS maxId, MAX(created_at) AS at FROM media_embeddings WHERE model = ?')
-    .get(CLIP_MODEL_ID) as { c: number; maxId: number | null; at: number | null };
-  return `${r.c}:${r.maxId}:${r.at}`;
+    .query(
+      `SELECT (SELECT MAX(media_id) FROM media_embeddings) AS maxId,
+              (SELECT MAX(created_at) FROM media_embeddings WHERE model = ?) AS at`,
+    )
+    .get(CLIP_MODEL_ID) as { maxId: number | null; at: number | null };
+  return `${embeddedCount()}:${r.maxId}:${r.at}`;
 }
 
 export function loadIndex(): VectorIndex {

@@ -5,7 +5,7 @@ import sharp, { type Sharp } from 'sharp';
 import { and, eq, isNull } from 'drizzle-orm';
 import { THUMBS_DIR } from '../lib/config';
 import { db, schema } from '../db';
-import { FFMPEG_PATH, track } from '../lib/run';
+import { FFMPEG_PATH, track, LOCAL_ONLY } from '../lib/run';
 import { thumbnailCacheEnabled } from '../lib/settings';
 import { mediaIdsWhere } from '../lib/mediaByIds';
 import { enqueueJob, eachWithProgress, type JobHandle } from './jobQueue';
@@ -81,6 +81,7 @@ function singlePassStrip(sourcePath: string, intervalSeconds: number): Promise<B
     // halves the decode.
     '-skip_frame',
     'noref',
+    ...LOCAL_ONLY,
     '-i',
     sourcePath,
     '-an',
@@ -98,6 +99,7 @@ function seekFrame(sourcePath: string, seconds: number, keyframeOnly: boolean): 
     ...(keyframeOnly ? ['-noaccurate_seek'] : []),
     '-ss',
     seconds.toFixed(3),
+    ...LOCAL_ONLY,
     '-i',
     sourcePath,
     '-an',

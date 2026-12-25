@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import AdmZip from 'adm-zip';
-import { run, FFMPEG_PATH } from '../lib/run';
+import { run, FFMPEG_PATH, LOCAL_ONLY } from '../lib/run';
 
 // gallery-dl's default pixiv ugoira output: "<illust_id>_p<n>.zip" containing
 // zero-padded, sequentially numbered frame images and nothing else.
@@ -68,6 +68,8 @@ export async function tryConvertUgoiraZip(zipPath: string): Promise<string | nul
       '-err_detect', 'explode',
       '-f', 'concat',
       '-safe', '0',
+      // The list itself is a playlist, so that reader is let in here, and hands the same limits down to the frames.
+      ...LOCAL_ONLY.map((arg, i) => (i === 3 ? `concat,${arg}` : arg)),
       '-i', listPath,
       '-vf', 'split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse',
       '-f', 'gif',

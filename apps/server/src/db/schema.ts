@@ -46,6 +46,8 @@ export const media = sqliteTable('media', {
   thumbnailPath: text('thumbnail_path'),
   contentHash: text('content_hash'),
   mtime: integer('mtime'),
+  // '<device>:<inode>' at the last scan. See services/unmounted.ts.
+  fileId: text('file_id'),
   createdAt: integer('created_at').notNull(),
   indexedAt: integer('indexed_at'),
   taggedAt: integer('tagged_at'),
@@ -202,6 +204,8 @@ export const trash = sqliteTable('trash', {
   trashedPath: text('trashed_path').notNull(),
   trashedAt: integer('trashed_at').notNull(),
   mediaJson: text('media_json').notNull(),
+  // Where a restore is putting the file; set only while it runs, or after it was cut short.
+  restoringTo: text('restoring_to'),
 });
 
 // One row per person the detector found in a media item. Rows cascade with their media, and a
