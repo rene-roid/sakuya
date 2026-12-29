@@ -119,8 +119,8 @@ Json enqueueJob(const std::string& type, const std::string& label, JobFn fn, std
   const Json row = jobRow(id);
   q.waiting.push_back({id, std::move(fn), key});
   broadcast(id);
-  // It starts once the caller lets go of the lock.
-  pump();
+  // Not here: the caller may ask for the same job twice, and the second must find the first still waiting.
+  setTimer(0, pump);
   return row;
 }
 

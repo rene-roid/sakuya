@@ -267,6 +267,8 @@ static std::string readUpTo(const std::string& path, std::size_t limit) {
     if (in.gcount() <= 0) break;
     out.append(buf, static_cast<std::size_t>(in.gcount()));
   }
+  // Not the end of the file but a failing disk: half a file must not pass for all of it.
+  if (in.bad()) throw fs::filesystem_error("could not read", P(path), std::error_code(errno ? errno : EIO, std::generic_category()));
   return out;
 }
 std::string readFile(const std::string& path) { return readUpTo(path, SIZE_MAX); }
@@ -292,7 +294,6 @@ void writeFileAtomic(const std::string& path, std::string_view data) {
 
 void makeDirs(const std::string& path) { fs::create_directories(P(path)); }
 void renameFile(const std::string& from, const std::string& to) { fs::rename(P(from), P(to)); }
-
 
 bool tryRename(const std::string& from, const std::string& to) {
 #ifdef _WIN32
