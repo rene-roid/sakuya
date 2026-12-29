@@ -19,7 +19,7 @@ Open `http://localhost:3777`. `./setup.sh --build` compiles it instead, which ne
 cpp/              The server and the desktop app
 apps/web/         React + Vite frontend (routes/, components/, hooks/, lib/)
 packages/shared/  Types and utilities of the frontend, and the config schema
-desktop/          Packaging: AppImage and Windows installer
+desktop/          Packaging of the desktop app
 docker/           nginx config for the container build
 ```
 

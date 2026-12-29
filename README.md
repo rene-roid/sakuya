@@ -72,7 +72,7 @@ collection with an AI booru-style tagger, then gets out of your way.
 - 🔒 **Private by Default** — listens on loopback only; open it to your network with an optional password gate (signed, expiring sessions)
 - 🎚 **Resource Limits** — one CPU budget sizes job concurrency and every thread pool, plus a real memory ceiling enforced by the OS
 - ⚙️ **Searchable Settings** — every setting on one page, found by typing what you want to change
-- 🖥 **Desktop App** — Windows and Linux installers that update themselves in the background
+- 🖥 **Desktop App** — a window of its own on Windows and Linux, that updates itself; or use it from a browser, or as a server only
 
 ## Tech Stack
 
@@ -89,31 +89,60 @@ collection with an AI booru-style tagger, then gets out of your way.
 
 Get it from the [releases page](https://github.com/rene-roid/sakuya/releases):
 
-| File | For |
+**The app**, in a window of its own:
+
+| System | File |
 |---|---|
-| `Sakuya-X.Y.Z-win-x64.exe` | Windows, desktop app |
-| `Sakuya-X.Y.Z-linux-x86_64.AppImage` | Linux, desktop app |
-| `Sakuya-server-X.Y.Z-linux-x64.tar.gz`, `-linux-arm64.tar.gz` | Linux (glibc 2.28 or newer), the server alone |
-| `Sakuya-server-X.Y.Z-win32-x64.zip` | Windows, the server alone |
-| `Sakuya-server-X.Y.Z-darwin-arm64.tar.gz` | macOS on Apple silicon, the server alone |
+| Windows 10 and 11 | `Sakuya-X.Y.Z-win-x64.exe` |
+| Any Linux | `Sakuya-X.Y.Z-linux-x86_64.AppImage`: make it executable and start it |
+| Debian 12, Ubuntu 22.04, Mint and newer | `Sakuya-X.Y.Z-linux-x64.deb`: `sudo apt install ./Sakuya-*.deb` |
+| Fedora, openSUSE | `Sakuya-X.Y.Z-linux-x64.rpm`: `sudo dnf install ./Sakuya-*.rpm` or `sudo zypper install ./Sakuya-*.rpm` |
+| Arch, Manjaro | `Sakuya-X.Y.Z-linux-x64.pkg.tar.zst`: `sudo pacman -U Sakuya-*.pkg.tar.zst` |
+| Linux, without root | `Sakuya-X.Y.Z-linux-x64.tar.gz`: unpack it and run `./install.sh` |
+
+**The server alone**, used from a browser:
+
+| System | File |
+|---|---|
+| Linux (glibc 2.28 or newer) | `Sakuya-server-X.Y.Z-linux-x64.tar.gz` |
+| Windows | `Sakuya-server-X.Y.Z-win32-x64.zip` |
+| macOS on Apple silicon | `Sakuya-server-X.Y.Z-darwin-arm64.tar.gz` |
+
+For Linux on ARM there is an `arm64` file of each but the Arch package.
 
 The server needs nothing installed: unpack it, start `sakuya` (`sakuya-server.exe` on Windows) and open
 `http://localhost:3777`. No configuration required to start. Its data goes to `~/.sakuya/` if that folder
 exists, else to `data/` next to the program; Settings > System can move it.
+
+Coming from 1.x? Your library stays, and a copy of it from before is kept as `backups/before-2.0.db`. See the
+[notes of 2.0](apps/web/src/releases/2.0.0.md) for what each kind of install has to do.
 
 From a checkout, `./setup.sh` gets the build for that version, `./run.sh` starts it and `./update.sh` pulls and
 updates. `.bat` equivalents exist for Windows. To compile it yourself, see [cpp/README.md](cpp/README.md).
 
 ### Desktop app
 
-It keeps its config and data in `~/.sakuya/`. Closing the window leaves Sakuya running in the tray. **Start at
-Login** in the tray menu turns autostart on or off. The app updates itself: it downloads a new release in the
-background, backs up the database, and restarts into it when you say so or on the next start. **Update
-Automatically** in the tray menu turns this off.
+It keeps its config and data in `~/.sakuya/`. The top bar moves the window, and the ⋯ menu next to the window
+buttons has what the tray icon has: **Open in Browser**, **Start at Login**, updates and **Quit**. Closing the
+window leaves Sakuya running in the tray.
 
-On Linux the window needs WebKitGTK (`libwebkit2gtk-4.1-0` on Debian and Ubuntu, `webkit2gtk4.1` on Fedora,
-`webkit2gtk-4.1` on Arch), and `gstreamer1.0-libav` to play H.264 video. Without WebKitGTK, Sakuya opens in your
-browser instead.
+| Start it with | To get |
+|---|---|
+| nothing | the app in its window |
+| `--browser` | the page in your browser |
+| `--server` | only the server and the tray icon |
+
+On Linux these are also in the menu of its launcher. The `.deb`, `.rpm` and Arch packages have the server as
+`sakuya-server` too, and a service for it: `systemctl --user enable --now sakuya-server`.
+
+On Windows and from the AppImage the app updates itself: it downloads a new release in the background, backs up
+the database, and restarts into it when you say so or on the next start. **Update Automatically** in the menu
+turns this off. The other packages say when there is a new version, and are updated by installing it.
+
+On Linux the window needs WebKitGTK, which the packages bring along; for the AppImage it is
+`libwebkit2gtk-4.1-0` on Debian and Ubuntu, `webkit2gtk4.1` on Fedora and `webkit2gtk-4.1` on Arch. H.264 video
+needs `gstreamer1.0-libav`. Without WebKitGTK, Sakuya opens in your browser instead. On Windows the app installs
+WebView2 by itself in the rare case it is missing.
 
 To release, commit the notes as `apps/web/src/releases/X.Y.Z.md`, then run the **Release** workflow
 from the Actions tab (or `gh workflow run release.yml -f version=X.Y.Z`). It bumps `package.json`,
@@ -218,7 +247,7 @@ sakuya/
 │   │       └── releases/   # Release notes (one X.Y.Z.md per version) shown as "What's new"
 │   └── server/            # The earlier Bun + Express server, kept for reference; no longer shipped
 ├── packages/shared/       # Types, config schema and utilities of the web interface
-├── desktop/               # Turns a build into the AppImage and the Windows installer
+├── desktop/               # Turns a build into the desktop packages
 ├── docker/                # nginx config for the container build
 ├── docs/                  # Guides, API reference and screenshots
 └── .github/workflows/     # CI, desktop builds and the manual Release workflow

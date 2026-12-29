@@ -22,7 +22,7 @@ Tests: `cpp/build/sakuya_tests`, or `sakuya_tests <suite> ["part of a name"]`. A
 ### Packages
 
 `cpp/package.sh <platform>` builds everything for release: `cpp/dist/Sakuya-server-<version>-<platform>` with
-its archive, and `desktop/stage/<platform>` for [the AppImage and the installer](../desktop/README.md).
+its archive, and `desktop/stage/<platform>` for [the desktop packages](../desktop/README.md).
 `cpp/tools/smoke.sh <folder>` starts the result and scans a picture and a video with it.
 
 | Platform | Built with |
@@ -42,7 +42,16 @@ its archive, and `desktop/stage/<platform>` for [the AppImage and the installer]
 | `src/routes` | One file per part of the API |
 | `desktop` | The desktop app: starts the server, shows it in a window (WebKitGTK or WebView2), tray, updates |
 | `tests` | One suite per file |
+| `packaging` | What the Linux packages add: menu entry, service, installer |
 | `tools` | Scripts of the build and the packages |
+
+## The window
+
+It has no title bar of the system's. The page draws one: `WindowFrame.tsx` has the buttons, and the top
+60 pixels of the page move the window. It talks to the app through `window.sakuyaDesktop`, which `PAGE_SCRIPT` in
+`desktop/main.cpp` defines and `apps/web/src/lib/desktop.ts` describes. In a browser that is missing, and so are
+the buttons. A new full-screen part of the page needs `data-window-drag`, and room for the buttons in its top
+right corner (`--frame-w`, `--frame-h`).
 
 ## Rules
 
