@@ -7,7 +7,8 @@
   "homepage": "https://github.com/rene-roid/sakuya",
   "private": true,
   "scripts": {
-    "dist:linux": "electron-builder --linux --prepackaged stage/linux-x64 --publish never",
+    "dist:linux": "electron-builder --linux --x64 --prepackaged stage/linux-x64 --publish never",
+    "dist:linux-arm64": "electron-builder --linux --arm64 --prepackaged stage/linux-arm64 --publish never",
     "dist:win": "electron-builder --win --prepackaged stage/win32-x64 --publish never"
   },
   "devDependencies": {
@@ -28,7 +29,22 @@
     "linux": {
       "target": "AppImage",
       "category": "Graphics",
-      "executableName": "sakuya-desktop"
+      "executableName": "sakuya-desktop",
+      "desktop": {
+        "entry": {
+          "StartupWMClass": "sakuya"
+        },
+        "desktopActions": {
+          "browser": {
+            "Name": "Open in Browser",
+            "Exec": "AppRun --browser"
+          },
+          "server": {
+            "Name": "Start Only the Server",
+            "Exec": "AppRun --server"
+          }
+        }
+      }
     },
     "win": {
       "target": "nsis"

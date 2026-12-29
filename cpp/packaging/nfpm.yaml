@@ -1,0 +1,57 @@
+# The .deb, .rpm and Arch packages; tools/linux-packages.sh fills in the variables.
+name: sakuya
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: graphics
+maintainer: rene-roid <rene-roid@users.noreply.github.com>
+description: Media library that tags itself
+homepage: https://github.com/rene-roid/sakuya
+license: MIT
+umask: 0o022
+contents:
+  - src: ${STAGE}
+    dst: /usr/lib/sakuya
+    type: tree
+    expand: true
+  - src: /usr/lib/sakuya/sakuya-desktop
+    dst: /usr/bin/sakuya
+    type: symlink
+  - src: /usr/lib/sakuya/sakuya
+    dst: /usr/bin/sakuya-server
+    type: symlink
+  - src: cpp/packaging/sakuya.desktop
+    dst: /usr/share/applications/sakuya.desktop
+  - src: cpp/packaging/sakuya-server.service
+    dst: /usr/lib/systemd/user/sakuya-server.service
+  - src: apps/web/public/icon-128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/sakuya.png
+  - src: apps/web/public/icon.png
+    dst: /usr/share/icons/hicolor/512x512/apps/sakuya.png
+  - src: LICENSE
+    dst: /usr/share/licenses/sakuya/LICENSE
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.28)
+      - libgtk-3-0t64 | libgtk-3-0
+      - libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37
+      - xdg-utils
+    recommends:
+      - libayatana-appindicator3-1
+      - gstreamer1.0-libav
+  rpm:
+    # By library, because Fedora and openSUSE name the packages differently.
+    depends:
+      - libgtk-3.so.0()(64bit)
+      - libwebkit2gtk-4.1.so.0()(64bit)
+      - xdg-utils
+    recommends:
+      - libayatana-appindicator3.so.1()(64bit)
+  archlinux:
+    depends:
+      - gtk3
+      - webkit2gtk-4.1
+      - xdg-utils
+      - libayatana-appindicator
+      - gst-libav

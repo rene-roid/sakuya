@@ -1,7 +1,7 @@
 name: Packages
 
 # Builds everything a release ships, as workflow artifacts: the server on its own for Linux, Windows and
-# macOS, the AppImage and the Windows installer. release.yml calls it to build a release's tag; running it by
+# macOS, and the desktop app as a Windows installer, an AppImage, a .deb, an .rpm, an Arch package and an archive. release.yml calls it to build a release's tag; running it by
 # hand or marking a PR that touches the packaging ready for review just builds them.
 # Pushes to an open PR do not rebuild, so commits on a PR don't each cost all these builds.
 on:
@@ -13,7 +13,7 @@ on:
         type: string
   pull_request:
     types: [ready_for_review]
-    paths: ['desktop/**', 'cpp/desktop/**', 'cpp/cmake/**', 'cpp/package.sh', 'cpp/tools/**', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', 'cpp/desktop/**', 'cpp/cmake/**', 'cpp/packaging/**', 'cpp/package.sh', 'cpp/tools/**', '.github/workflows/desktop.yml']
   workflow_dispatch:
 
 defaults:
@@ -85,9 +85,9 @@ jobs:
             cpp/dist/*.zip
           if-no-files-found: error
       # As an archive: an artifact does not keep which files are programs.
-      - if: matrix.platform == 'linux-x64' || matrix.platform == 'win32-x64'
+      - if: matrix.platform != 'darwin-arm64'
         run: tar -C desktop/stage -czf stage.tar.gz ${{ matrix.platform }}
-      - if: matrix.platform == 'linux-x64' || matrix.platform == 'win32-x64'
+      - if: matrix.platform != 'darwin-arm64'
         uses: actions/upload-artifact@v4
         with:
           name: stage-${{ matrix.platform }}
@@ -101,6 +101,9 @@ jobs:
           - platform: linux-x64
             os: ubuntu-latest
             target: linux
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+            target: linux-arm64
           - platform: win32-x64
             os: windows-latest
             target: win
@@ -124,6 +127,18 @@ jobs:
         working-directory: desktop
       - run: npm run dist:${{ matrix.target }} -- -c.extraMetadata.version="$(node -p 'require("../package.json").version')"
         working-directory: desktop
+      - if: matrix.target != 'win'
+        run: cpp/tools/linux-packages.sh ${{ matrix.platform }}
+      # Install the packages, and look at the window.
+      - if: matrix.target != 'win'
+        run: cpp/tools/try-linux.sh desktop/dist
+      - if: matrix.target == 'win'
+        run: powershell -ExecutionPolicy Bypass -File cpp/tools/try-windows.ps1 desktop/dist
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-${{ matrix.platform }}
+          path: window*.png
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.platform }}
@@ -131,6 +146,10 @@ jobs:
           # download only the changed parts by the blockmaps.
           path: |
             desktop/dist/Sakuya-*.AppImage
+            desktop/dist/Sakuya-*.tar.gz
+            desktop/dist/Sakuya-*.deb
+            desktop/dist/Sakuya-*.rpm
+            desktop/dist/Sakuya-*.pkg.tar.zst
             desktop/dist/Sakuya-*.exe
             desktop/dist/latest*.yml
             desktop/dist/*.blockmap

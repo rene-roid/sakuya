@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Sakuya
+Comment=Media library that tags itself
+Exec=sakuya
+Icon=sakuya
+Terminal=false
+Categories=Graphics;Viewer;
+StartupWMClass=sakuya
+Actions=browser;server;
+
+[Desktop Action browser]
+Name=Open in Browser
+Exec=sakuya --browser
+
+[Desktop Action server]
+Name=Start Only the Server
+Exec=sakuya --server
