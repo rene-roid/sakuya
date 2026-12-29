@@ -1,0 +1,11 @@
+# Compresses the text files of the built web UI and turns the whole folder into one C++ source.
+file(REMOVE_RECURSE "${WORK}")
+file(MAKE_DIRECTORY "${WORK}")
+if(NOT WEB_DIST STREQUAL "-")
+  file(COPY "${WEB_DIST}/" DESTINATION "${WORK}")
+  file(GLOB_RECURSE TEXTS "${WORK}/*.js" "${WORK}/*.css" "${WORK}/*.html" "${WORK}/*.svg" "${WORK}/*.json" "${WORK}/*.webmanifest")
+  foreach(FILE ${TEXTS})
+    file(ARCHIVE_CREATE OUTPUT "${FILE}.gz" PATHS "${FILE}" FORMAT raw COMPRESSION GZip COMPRESSION_LEVEL 9)
+  endforeach()
+endif()
+execute_process(COMMAND "${EMBED}" "${WORK}" "${OUT}" COMMAND_ERROR_IS_FATAL ANY)
