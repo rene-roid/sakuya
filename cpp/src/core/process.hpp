@@ -8,6 +8,16 @@
 
 namespace sakuya {
 
+/** The system we were built for: some programs are named or called differently on each. */
+enum class Os { Linux, Mac, Windows };
+#if defined(_WIN32)
+constexpr Os OS = Os::Windows;
+#elif defined(__APPLE__)
+constexpr Os OS = Os::Mac;
+#else
+constexpr Os OS = Os::Linux;
+#endif
+
 struct SpawnOptions {
   /** Open a pipe to write to; otherwise the program reads nothing. */
   bool stdinPipe = false;
@@ -53,6 +63,9 @@ class Child {
   std::unique_ptr<Impl> impl_;
   long pid_ = 0;
 };
+
+/** This process, for the name of a file only it writes. */
+long processId();
 
 /** Stop every tracked program. Called when the server stops. */
 void killChildren();

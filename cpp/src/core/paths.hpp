@@ -17,8 +17,11 @@ std::string S(const std::filesystem::path& path);
 
 #ifdef _WIN32
 constexpr char SEP = '\\';
+/** Between the folders of the PATH variable. */
+constexpr char PATH_LIST_SEP = ';';
 #else
 constexpr char SEP = '/';
+constexpr char PATH_LIST_SEP = ':';
 #endif
 
 // Node's `path` module. All of these only look at the text.
@@ -50,6 +53,8 @@ bool removeAll(const std::string& path);
 struct FileStat {
   std::int64_t size = 0;
   std::int64_t mtimeMs = 0;
+  /** Nanoseconds. `mtimeMs` is cut off to whole milliseconds, `roundedMtime` rounded to the nearest. */
+  std::int64_t mtimeNs = 0;
   std::int64_t ctimeMs = 0;
   std::int64_t birthtimeMs = 0;
   std::uint64_t device = 0;
@@ -58,9 +63,18 @@ struct FileStat {
   bool isDir = false;
   bool isFile = false;
   bool isLink = false;
+  /** How the database holds the date of a media file or sidecar. */
+  std::int64_t roundedMtime() const { return (mtimeNs + 500000) / 1000000; }
 };
 /** Null when there is nothing there (or it can't be looked at). Follows links unless `link`. */
 std::optional<FileStat> statFile(const std::string& path, bool link = false);
+
+enum class Presence { There, Gone, Unknown };
+/**
+ * Whether a file is there. `Gone` only when the system says so: a folder that can't be read or a network
+ * drive that doesn't answer is `Unknown`, and `why` gets the reason.
+ */
+Presence lookFor(const std::string& path, std::string* why = nullptr);
 
 struct DirEntry {
   std::string name;
@@ -81,8 +95,17 @@ void writeFileAtomic(const std::string& path, std::string_view data);
 void makeDirs(const std::string& path);
 /** Replaces `to`. */
 void renameFile(const std::string& from, const std::string& to);
+/** The same, but false when the two are on different drives. Never turns into a copy, which Windows would do. */
+bool tryRename(const std::string& from, const std::string& to);
+/** Replaces `to`. A failure can leave part of the copy. */
+void copyFile(const std::string& from, const std::string& to);
+/** Deletes one file; one that isn't there is fine. Throws when it stays. */
+void removeFile(const std::string& path);
+/** Flush a file, or a folder's own entries, to the disk. Best effort: some network drives refuse. */
+void syncToDisk(const std::string& path);
 /** Last-modified time in milliseconds. */
 void setMtime(const std::string& path, std::int64_t ms);
+void setMtimeNs(const std::string& path, std::int64_t ns);
 
 /** The running program, and its folder. */
 std::string executablePath();

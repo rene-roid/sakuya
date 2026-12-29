@@ -149,6 +149,7 @@ Reply Api::send(const std::string& method, const std::string& path, const Json& 
 Reply Api::sendRaw(const std::string& method, const std::string& path, const std::string& contentType, const std::string& body, const Headers& headers) {
   httplib::Client client("127.0.0.1", port_);
   client.set_read_timeout(60);
+  client.set_decompress(false);
   httplib::Request req;
   req.method = method;
   req.path = path;

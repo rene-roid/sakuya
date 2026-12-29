@@ -184,6 +184,7 @@ std::optional<FileStat> statFile(const std::string& path, bool link) {
   FileStat out;
   out.size = i64(u64(info.nFileSizeHigh) << 32 | info.nFileSizeLow);
   out.mtimeMs = fileTimeMs(info.ftLastWriteTime);
+  out.mtimeNs = (i64(u64(info.ftLastWriteTime.dwHighDateTime) << 32 | info.ftLastWriteTime.dwLowDateTime) - 116444736000000000LL) * 100;
   out.ctimeMs = basic.ChangeTime.QuadPart / 10000 - 11644473600000LL;
   out.birthtimeMs = fileTimeMs(info.ftCreationTime);
   out.device = info.dwVolumeSerialNumber;
@@ -203,6 +204,7 @@ std::optional<FileStat> statFile(const std::string& path, bool link) {
   auto ms = [](const statx_timestamp& t) { return i64(t.tv_sec) * 1000 + t.tv_nsec / 1000000; };
   out.size = i64(st.stx_size);
   out.mtimeMs = ms(st.stx_mtime);
+  out.mtimeNs = i64(st.stx_mtime.tv_sec) * 1000000000 + st.stx_mtime.tv_nsec;
   out.ctimeMs = ms(st.stx_ctime);
   out.birthtimeMs = st.stx_mask & STATX_BTIME ? ms(st.stx_btime) : out.ctimeMs;
   // The number stat() gives, which is what the database already holds.
@@ -215,6 +217,7 @@ std::optional<FileStat> statFile(const std::string& path, bool link) {
   auto ms = [](const timespec& t) { return i64(t.tv_sec) * 1000 + t.tv_nsec / 1000000; };
   out.size = st.st_size;
   out.mtimeMs = ms(st.st_mtimespec);
+  out.mtimeNs = i64(st.st_mtimespec.tv_sec) * 1000000000 + st.st_mtimespec.tv_nsec;
   out.ctimeMs = ms(st.st_ctimespec);
   out.birthtimeMs = ms(st.st_birthtimespec);
   out.device = u64(st.st_dev);
@@ -227,6 +230,21 @@ std::optional<FileStat> statFile(const std::string& path, bool link) {
   return out;
 }
 #endif
+
+Presence lookFor(const std::string& path, std::string* why) {
+#ifdef _WIN32
+  if (GetFileAttributesW(P(path).c_str()) != INVALID_FILE_ATTRIBUTES) return Presence::There;
+  const DWORD code = GetLastError();
+  for (const DWORD gone : {ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_INVALID_NAME, ERROR_BAD_PATHNAME, ERROR_DIRECTORY, ERROR_INVALID_DRIVE})
+    if (code == gone) return Presence::Gone;
+  if (why) *why = std::system_category().message(int(code)) + " (" + path + ")";
+#else
+  if (!access(path.c_str(), F_OK)) return Presence::There;
+  if (errno == ENOENT || errno == ENOTDIR) return Presence::Gone;
+  if (why) *why = std::generic_category().message(errno) + " (" + path + ")";
+#endif
+  return Presence::Unknown;
+}
 
 std::vector<DirEntry> listDir(const std::string& path) {
   std::vector<DirEntry> out;
@@ -275,12 +293,51 @@ void writeFileAtomic(const std::string& path, std::string_view data) {
 void makeDirs(const std::string& path) { fs::create_directories(P(path)); }
 void renameFile(const std::string& from, const std::string& to) { fs::rename(P(from), P(to)); }
 
-void setMtime(const std::string& path, i64 ms) {
+
+bool tryRename(const std::string& from, const std::string& to) {
 #ifdef _WIN32
-  using namespace std::chrono;
-  fs::last_write_time(P(path), clock_cast<file_clock>(sys_time<milliseconds>(milliseconds(ms))));
+  if (MoveFileExW(P(from).c_str(), P(to).c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+  const int code = int(GetLastError());
+  if (code == ERROR_NOT_SAME_DEVICE) return false;
+  throw fs::filesystem_error("could not move", P(from), P(to), std::error_code(code, std::system_category()));
 #else
-  const timespec times[2] = {{0, UTIME_OMIT}, {time_t(ms / 1000), long(ms % 1000 * 1000000)}};
+  if (!::rename(from.c_str(), to.c_str())) return true;
+  if (errno == EXDEV) return false;
+  throw fs::filesystem_error("could not move", P(from), P(to), std::error_code(errno, std::generic_category()));
+#endif
+}
+void copyFile(const std::string& from, const std::string& to) { fs::copy_file(P(from), P(to), fs::copy_options::overwrite_existing); }
+void removeFile(const std::string& path) { fs::remove(P(path)); }
+
+void syncToDisk(const std::string& path) {
+#ifdef _WIN32
+  HANDLE h = CreateFileW(P(path).c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                         FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return;
+  FlushFileBuffers(h);
+  CloseHandle(h);
+#else
+  const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return;
+  fsync(fd);
+  ::close(fd);
+#endif
+}
+
+void setMtime(const std::string& path, i64 ms) { setMtimeNs(path, ms * 1000000); }
+void setMtimeNs(const std::string& path, i64 ns) {
+#ifdef _WIN32
+  // Windows counts in steps of 100 ns since 1601.
+  const ULONGLONG ticks = ULONGLONG(ns / 100 + 116444736000000000);
+  const FILETIME time{DWORD(ticks), DWORD(ticks >> 32)};
+  HANDLE h = CreateFileW(P(path).c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                         FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  const bool ok = h != INVALID_HANDLE_VALUE && SetFileTime(h, nullptr, nullptr, &time);
+  const int code = int(GetLastError());
+  if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+  if (!ok) throw fs::filesystem_error("could not set the date", P(path), std::error_code(code, std::system_category()));
+#else
+  const timespec times[2] = {{0, UTIME_OMIT}, {time_t(ns / 1000000000), long(ns % 1000000000)}};
   if (utimensat(AT_FDCWD, path.c_str(), times, 0))
     throw fs::filesystem_error("could not set the date", P(path), std::error_code(errno, std::generic_category()));
 #endif

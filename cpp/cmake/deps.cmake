@@ -109,23 +109,29 @@ add_library(onnxruntime INTERFACE)
 target_include_directories(onnxruntime SYSTEM INTERFACE "${dep_ort_DIR}/include")
 target_link_libraries(onnxruntime INTERFACE "${ORT_LINK}")
 
-# Put the shared libraries where the executable looks for them, and in the install.
+# Put the shared libraries where the executable looks for them.
 function(sakuya_copy_runtime target)
   if(WIN32)
     set(DEST "$<TARGET_FILE_DIR:${target}>")
-    install(FILES ${VIPS_RUNTIME} ${ORT_RUNTIME} DESTINATION .)
   else()
     set(DEST "$<TARGET_FILE_DIR:${target}>/lib")
-    foreach(LIB ${VIPS_RUNTIME} ${ORT_RUNTIME})
-      get_filename_component(NAME "${LIB}" NAME)
-      get_filename_component(REAL "${LIB}" REALPATH)
-      install(PROGRAMS "${REAL}" DESTINATION lib RENAME "${NAME}")
-    endforeach()
   endif()
   # copy follows links, so a versioned name ends up as the real file.
   add_custom_command(TARGET ${target} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${DEST}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${VIPS_RUNTIME} ${ORT_RUNTIME} "${DEST}"
     VERBATIM)
+endfunction()
+
+function(sakuya_install target)
   install(TARGETS ${target} RUNTIME DESTINATION .)
+  if(WIN32)
+    install(FILES ${VIPS_RUNTIME} ${ORT_RUNTIME} DESTINATION .)
+  else()
+    foreach(LIB ${VIPS_RUNTIME} ${ORT_RUNTIME})
+      get_filename_component(NAME "${LIB}" NAME)
+      get_filename_component(REAL "${LIB}" REALPATH)
+      install(PROGRAMS "${REAL}" DESTINATION lib RENAME "${NAME}")
+    endforeach()
+  endif()
 endfunction()

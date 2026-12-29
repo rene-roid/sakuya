@@ -1,4 +1,7 @@
+// A guard too: GCC forgets the pragma for a header inside a precompiled one that has another date.
 #pragma once
+#ifndef SAKUYA_TEST_HPP
+#define SAKUYA_TEST_HPP
 // A small test runner. Every file in tests/ is a suite and runs in a process and data folder of its own,
 // since the server keeps its database and caches in globals:
 //
@@ -12,6 +15,14 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+#ifdef _WIN32
+// Its headers turn both words into nothing. Included here, no later include can bring them back.
+#include <winsock2.h>
+#include <windows.h>
+#undef near
+#undef far
+#endif
 
 #include "app/server.hpp"
 #include "core/db.hpp"
@@ -147,3 +158,4 @@ i64 sqlRun(const std::string& sql, const Args&... args) {
     if (!thrown_) sakuya::test::fail(__FILE__, __LINE__, "did not throw: " #expr);                                     \
     if (!sakuya::contains(*thrown_, text)) sakuya::test::fail(__FILE__, __LINE__, "threw \"" + *thrown_ + "\", expected \"" text "\""); \
   } while (0)
+#endif

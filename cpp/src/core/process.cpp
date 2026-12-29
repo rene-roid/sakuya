@@ -1,5 +1,6 @@
 #include "core/process.hpp"
 
+#include <cstring>
 #include <mutex>
 #include <set>
 #include <stdexcept>
@@ -420,6 +421,14 @@ void Child::kill(bool force) {
 }
 
 #endif
+
+long processId() {
+#ifdef _WIN32
+  return long(GetCurrentProcessId());
+#else
+  return long(getpid());
+#endif
+}
 
 void killChildren() {
   std::lock_guard guard(childrenMutex);
