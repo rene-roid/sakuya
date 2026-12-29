@@ -30,8 +30,9 @@ for _ in $(seq 40); do xdotool search --onlyvisible --name '^Sakuya$' >/dev/null
 xdotool search --onlyvisible --name '^Sakuya$' >/dev/null || { echo "No window"; cat "$HOME/.sakuya/desktop.log" /tmp/app.log; exit 1; }
 sleep 12
 import -window root "/out/window-$distro.png"
-# The page asks the app for its window's state, so it is alive once its title bar has the buttons: the picture has light pixels there.
-light=$(convert "/out/window-$distro.png" -crop 160x30+1290+65 +repage -colorspace Gray -threshold 45% -format '%[fx:mean*w*h]' info:)
+# The page draws the window's buttons, in its top right corner: the picture has light pixels there.
+eval "$(xdotool getwindowgeometry --shell "$(xdotool search --onlyvisible --name '^Sakuya$' | tail -n 1)")"
+light=$(convert "/out/window-$distro.png" -crop "145x34+$((X + WIDTH - 150))+$((Y + 14))" +repage -colorspace Gray -threshold 45% -format '%[fx:mean*w*h]' info: 2>/dev/null)
 echo "window buttons: $light light pixels"
 [ "${light%.*}" -gt 20 ] || { echo "The page did not draw its title bar"; exit 1; }
 kill "$app"; wait "$app" 2>/dev/null || true

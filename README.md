@@ -20,6 +20,13 @@ collection with an AI booru-style tagger, then gets out of your way.
 
 ## Screenshots
 
+**The app** — in a window with a title bar of its own, in either of its two looks
+
+| | |
+|---|---|
+| <img src="docs/screenshots/app-explore.webp" alt="Explore in the app" /> | <img src="docs/screenshots/app-glass.webp" alt="The dashboard in the Liquid Glass look" /> |
+| <img src="docs/screenshots/app-viewer.webp" alt="A picture opened in the app" /> | <img src="docs/screenshots/app-menu.webp" alt="The menu next to the window buttons" /> |
+
 <table>
 <tr>
 <td width="50%">
@@ -44,6 +51,8 @@ collection with an AI booru-style tagger, then gets out of your way.
 </td>
 </tr>
 </table>
+
+<sub>Pictures in the app: [Pepper&Carrot](https://www.peppercarrot.com) by David Revoy (CC BY 4.0) and sample photos.</sub>
 
 ## Features
 
