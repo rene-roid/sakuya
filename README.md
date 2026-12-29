@@ -115,7 +115,6 @@ Get it from the [releases page](https://github.com/rene-roid/sakuya/releases):
 |---|---|
 | Linux (glibc 2.28 or newer) | `Sakuya-server-X.Y.Z-linux-x64.tar.gz` |
 | Windows | `Sakuya-server-X.Y.Z-win32-x64.zip` |
-| macOS 14 or later on Apple silicon | `Sakuya-server-X.Y.Z-darwin-arm64.tar.gz` |
 
 For Linux on ARM there is an `arm64` file of each. The Arch one is built but not tried before a release.
 

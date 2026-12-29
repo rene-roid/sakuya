@@ -1,8 +1,9 @@
 name: Packages
 
-# Builds everything a release ships, as workflow artifacts: the server on its own for Linux, Windows and
-# macOS, and the desktop app as a Windows installer, an AppImage, a .deb, an .rpm, an Arch package and an archive. release.yml calls it to build a release's tag; running it by
-# hand or marking a PR that touches the packaging ready for review just builds them.
+# Builds everything a release ships, as workflow artifacts: the server on its own for Linux and Windows, and
+# the desktop app as a Windows installer, an AppImage, a .deb, an .rpm, an Arch package and an archive.
+# release.yml calls it to build a release's tag; running it by hand or marking a PR that touches the
+# packaging ready for review just builds them.
 # Pushes to an open PR do not rebuild, so commits on a PR don't each cost all these builds.
 on:
   workflow_call:
@@ -88,27 +89,6 @@ jobs:
         with:
           name: stage-${{ matrix.platform }}
           path: stage.tar.gz
-
-  # On its own, so that the desktop packages don't wait for a Mac to come free.
-  mac:
-    needs: web
-    runs-on: macos-15
-    steps:
-      - run: brew install ninja
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: web
-          path: apps/web/dist
-      - run: cpp/package.sh darwin-arm64
-      - run: cpp/tools/smoke.sh cpp/dist/Sakuya-server-*-darwin-arm64
-      - uses: actions/upload-artifact@v4
-        with:
-          name: server-darwin-arm64
-          path: cpp/dist/*.tar.gz
-          if-no-files-found: error
 
   desktop:
     needs: build

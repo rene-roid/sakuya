@@ -29,7 +29,7 @@ its archive, and `desktop/stage/<platform>` for [the desktop packages](../deskto
 | --- | --- |
 | `linux-x64`, `linux-arm64` | the manylinux_2_28 image, so it runs on glibc 2.28 and later |
 | `win32-x64` | MinGW UCRT on Debian trixie (`cmake/mingw.cmake`) |
-| `darwin-arm64` | Xcode's Clang. Intel Macs are out: onnxruntime no longer has a build for them |
+| `darwin-arm64` | Xcode's Clang. Not released and not in CI: it compiles, but was never seen running |
 
 ## Layout
 
