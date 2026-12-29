@@ -6,10 +6,11 @@ name: Release
 #
 # 1. prepare: sets the root package.json to the version (committing that if it changed), runs the CI
 #    checks, then pushes the v<version> tag.
-# 2. build: builds the Windows installer and Linux AppImage from that tag (desktop.yml).
-# 3. publish: creates the release as a draft, uploads the installers and the latest*.yml and blockmaps
-#    the desktop app reads to update, then publishes it. Publishing last means the app never sees a
-#    release without its update files.
+# 2. build: builds the server for every platform, the Windows installer and the AppImage from that tag
+#    (desktop.yml).
+# 3. publish: creates the release as a draft, uploads the server archives (setup.sh and update.sh get theirs
+#    here), the installers, and the latest*.yml and blockmaps the desktop app reads to update, then
+#    publishes it. Publishing last means the app never sees a release without its update files.
 #
 # If build or publish fails, use "Re-run failed jobs": the tag is already pushed, so a full re-run
 # stops at prepare. To start over, delete the tag (and the draft release, if one was made).
@@ -70,7 +71,8 @@ jobs:
         with:
           bun-version: latest
 
-      # Same checks as ci.yml. The test run includes version.test.ts, which fails unless this version
+      # Same checks as ci.yml, but for the C++ tests: those ran when the branch was pushed, and take too
+      # long to repeat. The test run includes version.test.ts, which fails unless this version
       # is also the newest release notes.
       - run: bun install --frozen-lockfile
       - run: bun run lint
@@ -114,6 +116,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: '{server,desktop}-*'
           merge-multiple: true
 
       - name: Create the release
@@ -122,5 +125,5 @@ jobs:
             --title "Sakuya $VERSION" \
             --notes-file "apps/web/src/releases/$VERSION.md" \
             ${{ inputs.prerelease && '--prerelease' || '' }}
-          gh release upload "$TAG" dist/Sakuya-*.exe dist/Sakuya-*.AppImage dist/latest*.yml dist/*.blockmap
+          gh release upload "$TAG" dist/Sakuya-server-* dist/Sakuya-*.exe dist/Sakuya-*.AppImage dist/latest*.yml dist/*.blockmap
           gh release edit "$TAG" --draft=false

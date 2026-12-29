@@ -1,8 +1,8 @@
 @echo off
 cd /d "%~dp0"
-where bun >nul 2>&1
+where git >nul 2>&1
 if %errorlevel% neq 0 (
-    echo Bun is not installed. Run setup.bat.
+    echo Git is not installed. Get Git first.
     pause
     exit /b 1
 )
@@ -18,23 +18,12 @@ if %errorlevel% neq 0 (
 )
 
 echo.
-echo Updating Bun...
-bun upgrade
+powershell -NoProfile -ExecutionPolicy Bypass -File cpp\tools\get.ps1
 if %errorlevel% neq 0 (
-    echo Failed to update Bun. Run "bun upgrade" yourself, then run this script again.
     pause
     exit /b 1
 )
 
 echo.
-echo Updating dependencies...
-bun install
-if %errorlevel% neq 0 (
-    echo Failed to update dependencies.
-    pause
-    exit /b 1
-)
-
-echo.
-echo Update complete. Run run.bat to start the dev server.
+echo Update complete. Run run.bat to start Sakuya.
 pause

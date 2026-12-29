@@ -84,6 +84,7 @@ struct WebKit {
   X(void, webkit_web_view_run_javascript, (void*, const char*, void*, Callback, void*))     \
   X(void*, webkit_web_view_get_settings, (void*))                                           \
   X(void, webkit_settings_set_enable_developer_extras, (void*, int))                        \
+  X(void, webkit_settings_set_enable_write_console_messages_to_stdout, (void*, int))        \
   X(void*, webkit_user_content_manager_new, ())                                             \
   X(int, webkit_user_content_manager_register_script_message_handler, (void*, const char*)) \
   X(void*, webkit_user_script_new, (const char*, int, int, const char* const*, const char* const*)) \
@@ -299,7 +300,9 @@ class GtkShell : public Shell {
     w.webkit_user_content_manager_register_script_message_handler(scripts, "sakuya");
 
     view_ = g.g_object_new(w.webkit_web_view_get_type(), "web-context", context, "user-content-manager", scripts, nullptr);
-    w.webkit_settings_set_enable_developer_extras(w.webkit_web_view_get_settings(view_), 1);
+    void* settings = w.webkit_web_view_get_settings(view_);
+    w.webkit_settings_set_enable_developer_extras(settings, 1);
+    w.webkit_settings_set_enable_write_console_messages_to_stdout(settings, 1);
     connect(view_, "decide-policy", +[](void*, void* decision, int type, void* data) { return self(data).onPolicy(decision, type); }, this);
     connect(view_, "web-process-terminated", +[](void* view, int, void* data) {
       self(data).o_.log("[desktop] the page's process ended; loading it again");

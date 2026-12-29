@@ -288,13 +288,19 @@ std::shared_ptr<Child> Child::spawn(const std::string& program, const std::vecto
       }
     }
   }
+  std::vector<char*> argv{const_cast<char*>(program.c_str())};
+  std::string start = *file;
+#if defined(__GLIBC__) && !__GLIBC_PREREQ(2, 29)
+  // Too old to start a program in another folder. The shell can, and then becomes the program.
+  static constexpr const char* CD[] = {"sh", "-c", "cd \"$0\" && exec \"$@\""};
   if (!options.cwd.empty()) {
-#if defined(__APPLE__) || defined(__GLIBC__)
-    posix_spawn_file_actions_addchdir_np(&actions, options.cwd.c_str());
-#else
-    posix_spawn_file_actions_addchdir(&actions, options.cwd.c_str());
-#endif
+    argv = {const_cast<char*>(CD[0]), const_cast<char*>(CD[1]), const_cast<char*>(CD[2]), const_cast<char*>(options.cwd.c_str()),
+            const_cast<char*>(file->c_str())};
+    start = "/bin/sh";
   }
+#else
+  if (!options.cwd.empty()) posix_spawn_file_actions_addchdir_np(&actions, options.cwd.c_str());
+#endif
 
   // The server blocks the stop signals in its threads and ignores SIGPIPE; a program would inherit both.
   sigset_t none, all;
@@ -311,7 +317,6 @@ std::shared_ptr<Child> Child::spawn(const std::string& program, const std::vecto
   }
   posix_spawnattr_setflags(&attr, flags);
 
-  std::vector<char*> argv{const_cast<char*>(program.c_str())};
   for (const auto& arg : args) argv.push_back(const_cast<char*>(arg.c_str()));
   argv.push_back(nullptr);
 
@@ -327,7 +332,7 @@ std::shared_ptr<Child> Child::spawn(const std::string& program, const std::vecto
     envp.push_back(nullptr);
   }
   pid_t pid = 0;
-  const int rc = posix_spawn(&pid, file->c_str(), &actions, &attr, argv.data(), envp.empty() ? environ : envp.data());
+  const int rc = posix_spawn(&pid, start.c_str(), &actions, &attr, argv.data(), envp.empty() ? environ : envp.data());
   if (rc) {
     closeFd(im.in);
     closeFd(im.out);

@@ -2,27 +2,6 @@
 set -e
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-if ! command -v bun &>/dev/null; then
-    echo "Bun is not installed. Installing Bun..."
-    curl -fsSL https://bun.sh/install | bash || {
-        echo "Failed to install Bun. Please install it manually from https://bun.sh"
-        exit 1
-    }
-
-    export BUN_INSTALL="$HOME/.bun"
-    export PATH="$BUN_INSTALL/bin:$PATH"
-    echo "Bun installed successfully."
-fi
-
-# Older Bun crashes while thumbnailing and leaks memory playing video; the minimum lives in
-# packages/shared/src/runtime.ts, the same check the server launcher refuses to start on.
-if ! bun -e "import { unsupportedBunMessage } from './packages/shared/src/runtime'; process.exit(unsupportedBunMessage() ? 1 : 0)"; then
-    echo "Your Bun ($(bun --version)) is too old for Sakuya. Upgrading Bun..."
-    bun upgrade
-fi
-echo "Bun found: $(bun --version)"
-
-echo ""
 if [ -d "$HOME/.sakuya" ]; then
     echo "Data folder: $HOME/.sakuya (already set up)"
 elif [ -f "apps/server/data/tbge.db" ]; then
@@ -43,11 +22,8 @@ else
 fi
 
 echo ""
-echo "Installing dependencies..."
-bun install
-
-echo ""
-bun apps/server/src/launch.ts --init
+cpp/tools/get.sh "$@"
+[ -f sakuya.config.json ] || (umask 077 && cp sakuya.config.example.json sakuya.config.json)
 
 echo ""
 echo "Setup complete. Edit sakuya.config.json to configure Sakuya, then run ./run.sh."

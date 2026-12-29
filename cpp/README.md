@@ -15,7 +15,21 @@ ninja -C cpp/build
 cpp/build/sakuya
 ```
 
+CMake targets: `sakuya` (the server), `sakuya_desktop` (the desktop app), `sakuya_tests`.
+
 Tests: `cpp/build/sakuya_tests`, or `sakuya_tests <suite> ["part of a name"]`. A file in `tests/` is a suite.
+
+### Packages
+
+`cpp/package.sh <platform>` builds everything for release: `cpp/dist/Sakuya-server-<version>-<platform>` with
+its archive, and `desktop/stage/<platform>` for [the AppImage and the installer](../desktop/README.md).
+`cpp/tools/smoke.sh <folder>` starts the result and scans a picture and a video with it.
+
+| Platform | Built with |
+| --- | --- |
+| `linux-x64`, `linux-arm64` | the manylinux_2_28 image, so it runs on glibc 2.28 and later |
+| `win32-x64` | MinGW UCRT on Debian trixie (`cmake/mingw.cmake`) |
+| `darwin-arm64` | Xcode's Clang. Intel Macs are out: onnxruntime no longer has a build for them |
 
 ## Layout
 
@@ -26,6 +40,9 @@ Tests: `cpp/build/sakuya_tests`, or `sakuya_tests <suite> ["part of a name"]`. A
 | `src/lib` | Shared by services and routes: media rows, id sets, ordering |
 | `src/services` | The work: scanning, thumbnails, tags, models, downloads |
 | `src/routes` | One file per part of the API |
+| `desktop` | The desktop app: starts the server, shows it in a window (WebKitGTK or WebView2), tray, updates |
+| `tests` | One suite per file |
+| `tools` | Scripts of the build and the packages |
 
 ## Rules
 

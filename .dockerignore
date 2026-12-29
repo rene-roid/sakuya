@@ -5,7 +5,7 @@ apps/server/native/build
 .git
 .idea
 *.log
-.env
+**/.env
 # Mounted at run time by docker-compose.yml, never baked into the image.
 sakuya.config.json
 run.sh
@@ -14,3 +14,7 @@ setup.sh
 setup.bat
 update.sh
 update.bat
+cpp/build*
+desktop/node_modules
+desktop/stage
+desktop/dist

@@ -16,5 +16,8 @@ docker-compose.override.yml
 /tmp
 /out-tsc
 .idea/
-# Desktop build: assembled by desktop/stage.sh
+# What cpp/package.sh hands to the desktop packages
 desktop/stage/
+# What setup.sh downloads or builds.
+/bin/
+cpp/dist/
