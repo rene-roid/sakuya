@@ -31,9 +31,9 @@ struct Nested {
 };
 Nested nestedLibrary(const std::string& name) {
   const i64 library = addLibrary(name);
-  const std::string root = "/tmp/removal-" + name;
+  const std::string root = at("removal-" + name), inner = joinPath(root, "nested");
   const auto folder = [&](const std::string& path) { return sqlRun("INSERT INTO folders (library_id, path, created_at) VALUES (?, ?, 1)", library, path); };
-  return {folder(root), folder(root + "/nested"), addMedia(library, root + "/top.png"), addMedia(library, root + "/nested/deep.png")};
+  return {folder(root), folder(inner), addMedia(library, joinPath(root, "top.png")), addMedia(library, joinPath(inner, "deep.png"))};
 }
 }  // namespace
 

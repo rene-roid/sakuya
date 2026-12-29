@@ -72,7 +72,7 @@ std::optional<std::string> tryConvertUgoiraZip(const std::string& zipPath) {
 
     // A frame that doesn't decode fails the conversion. Skipped over, it left a shorter gif, and the zip,
     // the only copy of the other frames, was deleted.
-    std::vector<std::string> args = {"-y", "-xerror", "-err_detect", "explode"};
+    std::vector<std::string> args = {"-v", "error", "-y", "-xerror", "-err_detect", "explode"};
     if (const auto threads = app().limits.ffmpegThreads) args.insert(args.end(), {"-threads", std::to_string(*threads)});
     args.insert(args.end(), {"-f", "concat", "-safe", "0"});
     // The list itself is a playlist, so that reader is let in here, and hands the same limits down to the frames.
@@ -80,7 +80,9 @@ std::optional<std::string> tryConvertUgoiraZip(const std::string& zipPath) {
     limits[3] = "concat," + limits[3];
     args.insert(args.end(), limits.begin(), limits.end());
     args.insert(args.end(), {"-i", listPath, "-vf", "split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse", "-f", "gif", part});
-    run(ffmpegPath(), args);
+    // Not by the exit code alone: ffmpeg 6.1 ends with 0 after a frame it could not decode, even with -xerror.
+    const RunResult result = runProgram(ffmpegPath(), args);
+    if (result.code != 0 || !trim(result.err).empty()) throw std::runtime_error("ffmpeg: " + trim(result.err));
     if (!exists(part)) throw std::runtime_error("ffmpeg did not produce an output file");
     renameFile(part, gif);
     // The zip can come out empty of the disk's cache in a power cut; the gif has to be on it first.

@@ -351,7 +351,7 @@ TEST("a drive mounted inside the folder keeps its media when its own folder has 
   lib.image("usb/c.png", "#c1d2e3");
   lib.image("usb/d.png", "#d1e2f3");
   scan(lib.id);
-  seenOnDrive(lib.id, "/usb/");
+  seenOnDrive(lib.id, SEP + std::string("usb") + SEP);
   for (const char* file : {"usb/c.png", "usb/d.png", "local/b.png"}) removeFile(joinPath(lib.dir, file));
   lib.image("usb/stray.png", "#ffffff");
   const Json job = scan(lib.id);
