@@ -115,9 +115,9 @@ Get it from the [releases page](https://github.com/rene-roid/sakuya/releases):
 |---|---|
 | Linux (glibc 2.28 or newer) | `Sakuya-server-X.Y.Z-linux-x64.tar.gz` |
 | Windows | `Sakuya-server-X.Y.Z-win32-x64.zip` |
-| macOS on Apple silicon | `Sakuya-server-X.Y.Z-darwin-arm64.tar.gz` |
+| macOS 14 or later on Apple silicon | `Sakuya-server-X.Y.Z-darwin-arm64.tar.gz` |
 
-For Linux on ARM there is an `arm64` file of each but the Arch package.
+For Linux on ARM there is an `arm64` file of each. The Arch one is built but not tried before a release.
 
 The server needs nothing installed: unpack it, start `sakuya` (`sakuya-server.exe` on Windows) and open
 `http://localhost:3777`. No configuration required to start. Its data goes to `~/.sakuya/` if that folder
