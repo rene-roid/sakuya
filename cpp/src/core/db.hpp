@@ -81,6 +81,8 @@ class Cursor {
       return at;
     } else if constexpr (requires { v.has_value(); *v; }) {
       return v ? bindArg(at, *v) : (bind(at, nullptr), at + 1);
+    } else if constexpr (std::is_same_v<T, std::nullptr_t>) {
+      bind(at, nullptr);
     } else if constexpr (std::is_same_v<T, bool> || std::is_integral_v<T>) {
       bind(at, static_cast<i64>(v));
     } else if constexpr (std::is_floating_point_v<T>) {
