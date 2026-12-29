@@ -17,6 +17,15 @@ void dumpTo(std::string& out, const Json& value);
 /** The same number format, for building text by hand. */
 std::string numberText(double value);
 
+/**
+ * A value that is already text; `dump` puts it in as it is, and nothing else can be read from it. For long
+ * lists of rows: as objects they cost dozens of allocations each, only to be written out and thrown away.
+ */
+Json written(std::string_view text);
+void writeText(std::string& out, std::string_view value);
+void writeInteger(std::string& out, std::int64_t value);
+void writeNumber(std::string& out, double value);
+
 template <class T>
 Json orNull(const std::optional<T>& value) {
   return value ? Json(*value) : Json(nullptr);

@@ -415,13 +415,13 @@ Json characterMedia(i64 id, i64 offset, i64 limit) {
   Json character = getCharacter(id);
   const std::string members = "WHERE m.id IN (SELECT media_id FROM character_detections WHERE character_id = ? AND assignment != 'rejected')";
   const i64 total = db().count("SELECT COUNT(*) FROM media m " + members, id);
-  Json items = mediaList(members + " ORDER BY m.created_at DESC, m.id DESC LIMIT ? OFFSET ?", id, limit, offset);
+  const MediaItems items = mediaList(members + " ORDER BY m.created_at DESC, m.id DESC LIMIT ? OFFSET ?", id, limit, offset);
   std::vector<i64> ids;
-  for (const auto& item : items) ids.push_back(item.at("id").get<i64>());
+  for (const auto& item : items) ids.push_back(item.id);
   Json faces = ids.empty() ? Json::array()
                            : detections("WHERE d.character_id = ? AND d.media_id IN (" + placeholders(ids.size()) + ") ORDER BY d.media_id, d.x", id, ids);
   const Json next = nextOffset(offset, items.size(), total);
-  return {{"character", std::move(character)}, {"items", std::move(items)}, {"detections", std::move(faces)}, {"total", total}, {"nextOffset", next}};
+  return {{"character", std::move(character)}, {"items", written(items)}, {"detections", std::move(faces)}, {"total", total}, {"nextOffset", next}};
 }
 
 Json characterDetections(i64 id, i64 offset, i64 limit) {

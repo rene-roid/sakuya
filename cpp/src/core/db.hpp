@@ -53,6 +53,8 @@ class Cursor {
   std::optional<std::string> os(int col) const;
   /** Whatever is there: null, whole number, double or text. */
   Json json(int col) const;
+  /** The same, as JSON text. */
+  void write(std::string& out, int col) const;
   /** The whole row, under its column names (`SELECT created_at AS createdAt`). */
   Json row() const;
 

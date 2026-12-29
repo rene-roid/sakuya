@@ -148,9 +148,9 @@ void uploadCover(Request& req, Response& res) {
 void dashboard(Request&, Response& res) {
   res.json({
       {"libraries", librariesWhere()},
-      {"continueWatching", mediaList("WHERE m.view_progress > 0.01 AND m.view_progress < 0.98 ORDER BY m.last_viewed_at DESC LIMIT 12")},
-      {"recentlyViewed", mediaList("WHERE m.last_viewed_at IS NOT NULL ORDER BY m.last_viewed_at DESC LIMIT 12")},
-      {"recentlyAdded", mediaList("ORDER BY m.created_at DESC, m.id DESC LIMIT 12")},
+      {"continueWatching", written(mediaList("WHERE m.view_progress > 0.01 AND m.view_progress < 0.98 ORDER BY m.last_viewed_at DESC LIMIT 12"))},
+      {"recentlyViewed", written(mediaList("WHERE m.last_viewed_at IS NOT NULL ORDER BY m.last_viewed_at DESC LIMIT 12"))},
+      {"recentlyAdded", written(mediaList("ORDER BY m.created_at DESC, m.id DESC LIMIT 12"))},
       {"likedCount", db().count("SELECT COUNT(*) FROM media WHERE liked = 1")},
       {"likedSampleId", orNull(db().getInt("SELECT id FROM media WHERE liked = 1 ORDER BY liked_at DESC, id DESC LIMIT 1"))},
   });

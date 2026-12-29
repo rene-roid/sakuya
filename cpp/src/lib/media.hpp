@@ -49,11 +49,23 @@ constexpr std::size_t ID_CHUNK = 900;
  */
 extern const std::string MEDIA_SELECT;
 Json mediaJson(const Cursor& c);
+
+/** One in a list, as the text `mediaJson` would become. */
+struct MediaItem {
+  i64 id;
+  std::string text;
+  explicit MediaItem(const Cursor& c);
+  void add(std::string_view key, std::string_view value);
+  void add(std::string_view key, bool value);
+};
+using MediaItems = std::vector<MediaItem>;
+/** A list of them for a response. */
+Json written(const MediaItems& items);
 /** MEDIA_SELECT plus `tail`, all rows. */
 template <class... Args>
-Json mediaList(const std::string& tail, const Args&... args);
+MediaItems mediaList(const std::string& tail, const Args&... args);
 /** The media in `ids`, in that order, skipping any that are gone. */
-std::vector<Json> mediaInOrder(const std::vector<i64>& ids);
+MediaItems mediaInOrder(const std::vector<i64>& ids);
 
 /** The per-item result of a bulk change: one bad row never fails the rest. */
 struct BulkResult {
@@ -69,9 +81,9 @@ i64 tasteVersion();
 
 Db& db();
 template <class... Args>
-Json mediaList(const std::string& tail, const Args&... args) {
-  Json out = Json::array();
-  for (Cursor c = db().query(MEDIA_SELECT + tail, args...); c.next();) out.push_back(mediaJson(c));
+MediaItems mediaList(const std::string& tail, const Args&... args) {
+  MediaItems out;
+  for (Cursor c = db().query(MEDIA_SELECT + tail, args...); c.next();) out.emplace_back(c);
   return out;
 }
 

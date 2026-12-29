@@ -48,6 +48,15 @@ Json Cursor::json(int col) const {
   }
 }
 
+void Cursor::write(std::string& out, int col) const {
+  switch (sqlite3_column_type(stmt_, col)) {
+    case SQLITE_INTEGER: return writeInteger(out, i(col));
+    case SQLITE_FLOAT: return writeNumber(out, d(col));
+    case SQLITE_TEXT: return writeText(out, sv(col));
+    default: out += "null";
+  }
+}
+
 Json Cursor::row() const {
   Json out = Json::object();
   for (int c = 0; c < columns(); c++) out[std::string(name(c))] = json(c);

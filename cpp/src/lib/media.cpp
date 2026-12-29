@@ -76,53 +76,123 @@ const std::string MEDIA_SELECT =
     " (SELECT COUNT(*) FROM media_tags mt WHERE mt.media_id = m.id), l.name"
     " FROM media m LEFT JOIN libraries l ON l.id = m.library_id ";
 
-Json mediaJson(const Cursor& c) {
-  // Straight into the underlying list: `out[key] = …` looks through every key before it each time.
-  Json::object_t o;
-  o.reserve(26);
-  auto add = [&](const char* key, Json value) { o.emplace_back(key, std::move(value)); };
+namespace {
+
+/** The fields of a row in order: `add(key, value)` with a number, bool or text, or `add.column(key, n)`. */
+template <class Add>
+void eachField(const Cursor& c, Add& add) {
   add("id", c.i(0));
   add("libraryId", c.i(1));
-  add("source", c.s(2));
-  add("path", c.s(3));
-  add("filename", c.s(4));
-  add("type", c.s(5));
-  add("width", c.json(6));
-  add("height", c.json(7));
+  add("source", c.sv(2));
+  add("path", c.sv(3));
+  add("filename", c.sv(4));
+  add("type", c.sv(5));
+  add.column("width", 6);
+  add.column("height", 7);
   add("sizeBytes", c.i(8));
-  add("durationSeconds", c.json(9));
+  add.column("durationSeconds", 9);
   if (!c.isNull(10) && c.i(11)) {
     const i64 frames = c.i(10);
-    add("sprite", {{"frames", frames},
-                   {"intervalSeconds", frames ? std::round(c.d(9) / double(frames) * 1000) / 1000 : 0.0},
-                   {"version", c.i(11)}});
+    add.object("sprite", {{"frames", frames},
+                          {"intervalSeconds", frames ? std::round(c.d(9) / double(frames) * 1000) / 1000 : 0.0},
+                          {"version", c.i(11)}});
   }
-  add("thumbAt", c.json(12));
+  add.column("thumbAt", 12);
   add("createdAt", c.i(13));
-  add("indexedAt", c.json(14));
-  add("taggedAt", c.json(15));
-  add("lastViewedAt", c.json(16));
+  add.column("indexedAt", 14);
+  add.column("taggedAt", 15);
+  add.column("lastViewedAt", 16);
   add("viewProgress", c.d(17));
   add("viewCount", c.i(18));
   add("watchedSeconds", c.d(19));
   add("dwellSeconds", c.d(20));
   add("liked", c.i(21) != 0);
-  add("likedAt", c.json(22));
-  add("perceptualHash", c.json(23));
+  add.column("likedAt", 22);
+  add.column("perceptualHash", 23);
   add("tagCount", c.i(24));
-  if (!c.isNull(25)) add("libraryName", c.s(25));
-  return Json(std::move(o));
+  if (!c.isNull(25)) add("libraryName", c.sv(25));
 }
 
-std::vector<Json> mediaInOrder(const std::vector<i64>& ids) {
-  std::unordered_map<i64, Json> byId;
+struct ToJson {
+  const Cursor& c;
+  // The underlying list: `out[key] = …` looks through every key before it each time.
+  Json::object_t out;
+  template <class T>
+  void operator()(const char* key, T value) { out.emplace_back(key, Json(value)); }
+  void operator()(const char* key, std::string_view value) { out.emplace_back(key, std::string(value)); }
+  void column(const char* key, int n) { out.emplace_back(key, c.json(n)); }
+  void object(const char* key, Json value) { out.emplace_back(key, std::move(value)); }
+};
+
+struct ToText {
+  const Cursor& c;
+  std::string& out;
+  void key(std::string_view name) {
+    out += out.empty() ? "{\"" : ",\"";
+    out += name;
+    out += "\":";
+  }
+  void operator()(const char* name, i64 value) { key(name), writeInteger(out, value); }
+  void operator()(const char* name, double value) { key(name), writeNumber(out, value); }
+  void operator()(const char* name, bool value) { key(name), out += value ? "true" : "false"; }
+  void operator()(const char* name, std::string_view value) { key(name), writeText(out, value); }
+  void column(const char* name, int n) { key(name), c.write(out, n); }
+  void object(const char* name, const Json& value) { key(name), dumpTo(out, value); }
+};
+
+}  // namespace
+
+Json mediaJson(const Cursor& c) {
+  ToJson to{c, {}};
+  to.out.reserve(26);
+  eachField(c, to);
+  return Json(std::move(to.out));
+}
+
+MediaItem::MediaItem(const Cursor& c) : id(c.i(0)) {
+  text.reserve(800);
+  ToText to{c, text};
+  eachField(c, to);
+  text += '}';
+}
+void MediaItem::add(std::string_view key, std::string_view value) {
+  text.back() = ',';
+  writeText(text, key);
+  text += ':';
+  writeText(text, value);
+  text += '}';
+}
+void MediaItem::add(std::string_view key, bool value) {
+  text.back() = ',';
+  writeText(text, key);
+  text += value ? ":true}" : ":false}";
+}
+
+Json written(const MediaItems& items) {
+  std::string out = "[";
+  std::size_t size = 2;
+  for (const auto& item : items) size += item.text.size() + 1;
+  out.reserve(size);
+  for (const auto& item : items) {
+    if (out.size() > 1) out += ',';
+    out += item.text;
+  }
+  out += ']';
+  return written(out);
+}
+
+MediaItems mediaInOrder(const std::vector<i64>& ids) {
+  std::unordered_map<i64, std::size_t> at;
+  MediaItems found, out;
   for (const auto& part : chunked(ids, ID_CHUNK))
-    for (Cursor c = db().query(MEDIA_SELECT + "WHERE m.id IN (" + placeholders(part.size()) + ")", part); c.next();)
-      byId.emplace(c.i(0), mediaJson(c));
-  std::vector<Json> out;
-  out.reserve(byId.size());
+    for (Cursor c = db().query(MEDIA_SELECT + "WHERE m.id IN (" + placeholders(part.size()) + ")", part); c.next();) {
+      at.emplace(c.i(0), found.size());
+      found.emplace_back(c);
+    }
+  out.reserve(ids.size());
+  // Copied: an id may be asked for twice.
   for (const i64 id : ids)
-    if (auto it = byId.find(id); it != byId.end()) out.push_back(it->second);
+    if (const auto it = at.find(id); it != at.end()) out.push_back(found[it->second]);
   return out;
 }
 

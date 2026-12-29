@@ -237,7 +237,7 @@ void listMedia(Request& req, Response& res) {
     // It describes the filter, not the page, so the client keeps the one from page one.
     if (!after) total = matches ? static_cast<i64>(matches->size()) : countMedia(q.filter);
   }
-  Json body = {{"items", mediaInOrder(ids)}, {"nextCursor", std::move(next)}, {"total", std::move(total)}};
+  Json body = {{"items", written(mediaInOrder(ids))}, {"nextCursor", std::move(next)}, {"total", std::move(total)}};
   if (!semantic.is_null()) body["semantic"] = std::move(semantic);
   res.json(body);
 }
@@ -251,8 +251,15 @@ void listIds(Request& req, Response& res) {
     const IdSetPtr matches = q.indexed ? nullptr : matchesOf(q.filter);
     for (const auto& r : inOrder(matches.get(), q.order, 1u << 31)) ids.push_back(r.id);
   }
-  const std::size_t total = ids.size();
-  res.json({{"ids", std::move(ids)}, {"total", total}});
+  // Tens of thousands of them, so written by hand.
+  std::string text = "[";
+  text.reserve(ids.size() * 8 + 2);
+  for (const i64 id : ids) {
+    if (text.size() > 1) text += ',';
+    writeInteger(text, id);
+  }
+  text += ']';
+  res.json({{"ids", written(text)}, {"total", ids.size()}});
 }
 
 void listDuplicates(Request&, Response& res) {
@@ -277,11 +284,11 @@ void listDuplicates(Request&, Response& res) {
   std::vector<i64> ids;
   for (const auto& g : groups)
     for (const auto& id : g.items) ids.push_back(id.get<i64>());
-  auto media = mediaInOrder(ids);
+  const auto media = mediaInOrder(ids);
   Json out = Json::array();
   std::size_t at = 0;
   for (auto& g : groups) {
-    for (auto& item : g.items) item = std::move(media[at++]);
+    for (auto& item : g.items) item = written(media[at++].text);
     wasted += g.wasted;
     out.push_back({{"contentHash", g.hash}, {"items", std::move(g.items)}, {"wastedBytes", g.wasted}});
   }
@@ -314,7 +321,7 @@ Json detailOf(i64 id) {
 
 void similarTo(Request& req, Response& res) {
   const MediaRow row = mediaOr404(req.id());
-  Json duplicates = Json::array();
+  MediaItems duplicates;
   if (row.contentHash) duplicates = mediaList("WHERE m.content_hash = ? AND m.id != ? LIMIT 24", *row.contentHash, row.id);
 
   std::vector<i64> near;
@@ -328,7 +335,7 @@ void similarTo(Request& req, Response& res) {
       return sql;
     }();
     std::unordered_set<i64> seen = {row.id};  // a close match shares several bands
-    for (const auto& d : duplicates) seen.insert(d["id"].get<i64>());
+    for (const auto& d : duplicates) seen.insert(d.id);
     std::vector<std::pair<int, i64>> found;
     for (Cursor c = db().query(CANDIDATES, phashBands(*row.perceptualHash)); c.next();) {
       if (c.isNull(1) || c.sv(1).empty() || !seen.insert(c.i(0)).second) continue;
@@ -338,7 +345,7 @@ void similarTo(Request& req, Response& res) {
     std::partial_sort(found.begin(), found.begin() + std::ptrdiff_t(keep), found.end());
     for (std::size_t i = 0; i < keep; i++) near.push_back(found[i].second);
   }
-  res.json({{"duplicates", std::move(duplicates)}, {"similar", mediaInOrder(near)}});
+  res.json({{"duplicates", written(duplicates)}, {"similar", written(mediaInOrder(near))}});
 }
 
 const char* const FOREVER = "max-age=31536000, immutable";
@@ -654,7 +661,7 @@ void registerMediaRoutes(Router& router) {
     res.json({{"ok", true}, {"deleted", outcome.removed.size()}, {"failed", std::move(outcome.failed)}});
   });
   // A selection can hold items the grid never loaded, so what asks about it gets their names here.
-  router.post("/api/media/by-ids", [](Request& req, Response& res) { res.json(mediaInOrder(Input(req.body()).ids("ids", 1, 5000))); });
+  router.post("/api/media/by-ids", [](Request& req, Response& res) { res.json(written(mediaInOrder(Input(req.body()).ids("ids", 1, 5000)))); });
   router.post("/api/media/tags-summary", [](Request& req, Response& res) {
     const auto ids = Input(req.body()).ids("ids", 1, 5000);
     res.json(db().rows("SELECT t.name, t.category, t.display_name AS displayName, COUNT(*) AS count"

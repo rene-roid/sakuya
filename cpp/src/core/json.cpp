@@ -5,7 +5,7 @@
 
 namespace sakuya {
 
-static void writeNumber(std::string& out, double v) {
+void writeNumber(std::string& out, double v) {
   if (!std::isfinite(v)) {
     out += "null";
     return;
@@ -57,14 +57,14 @@ static std::size_t utf8Length(const unsigned char* p, std::size_t left) {
   return 0;
 }
 
-static void writeString(std::string& out, const std::string& s) {
+void writeText(std::string& out, std::string_view s) {
   static constexpr char HEX[] = "0123456789abcdef";
   out += '"';
   const auto* p = reinterpret_cast<const unsigned char*>(s.data());
   const std::size_t n = s.size();
   std::size_t from = 0;
   std::size_t i = 0;
-  auto flush = [&] { out.append(s, from, i - from); };
+  auto flush = [&] { out.append(s.substr(from, i - from)); };
   while (i < n) {
     const unsigned char c = p[i];
     if (c >= 0x20 && c < 0x80 && c != '"' && c != '\\') {
@@ -101,6 +101,13 @@ static void writeString(std::string& out, const std::string& s) {
   out += '"';
 }
 
+void writeInteger(std::string& out, std::int64_t value) {
+  char buf[24];
+  out.append(buf, std::to_chars(buf, buf + sizeof buf, value).ptr);
+}
+
+Json written(std::string_view text) { return Json::binary({text.begin(), text.end()}); }
+
 static void write(std::string& out, const Json& value, int indent, int depth) {
   auto newline = [&](int d) {
     if (!indent) return;
@@ -115,7 +122,7 @@ static void write(std::string& out, const Json& value, int indent, int depth) {
         if (!first) out += ',';
         first = false;
         newline(depth + 1);
-        writeString(out, it.key());
+        writeText(out, it.key());
         out += indent ? ": " : ":";
         write(out, it.value(), indent, depth + 1);
       }
@@ -136,14 +143,17 @@ static void write(std::string& out, const Json& value, int indent, int depth) {
       out += ']';
       return;
     }
-    case Json::value_t::string: return writeString(out, value.get_ref<const std::string&>());
+    case Json::value_t::string: return writeText(out, value.get_ref<const std::string&>());
     case Json::value_t::boolean: out += value.get<bool>() ? "true" : "false"; return;
-    case Json::value_t::number_integer:
+    case Json::value_t::number_integer: return writeInteger(out, value.get<std::int64_t>());
     case Json::value_t::number_unsigned: {
       char buf[24];
-      const auto [end, ec] = value.is_number_unsigned() ? std::to_chars(buf, buf + sizeof buf, value.get<std::uint64_t>())
-                                                        : std::to_chars(buf, buf + sizeof buf, value.get<std::int64_t>());
-      out.append(buf, end);
+      out.append(buf, std::to_chars(buf, buf + sizeof buf, value.get<std::uint64_t>()).ptr);
+      return;
+    }
+    case Json::value_t::binary: {
+      const auto& text = value.get_binary();
+      out.append(reinterpret_cast<const char*>(text.data()), text.size());
       return;
     }
     case Json::value_t::number_float: return writeNumber(out, value.get<double>());

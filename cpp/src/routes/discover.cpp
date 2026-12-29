@@ -434,14 +434,13 @@ struct Reason {
 /** The media in `ids`, in that order, each with the tag its card credits. */
 template <class ReasonOf>
 Json withReasons(const std::vector<i64>& ids, ReasonOf reasonOf) {
-  Json out = Json::array();
-  for (auto& item : mediaInOrder(ids)) {
-    const Reason reason = reasonOf(item.front().template get<i64>());
-    if (reason.tag) item["reasonTag"] = *reason.tag;
-    if (reason.related) item["reasonRelated"] = true;
-    out.push_back(std::move(item));
+  MediaItems items = mediaInOrder(ids);
+  for (auto& item : items) {
+    const Reason reason = reasonOf(item.id);
+    if (reason.tag) item.add("reasonTag", *reason.tag);
+    if (reason.related) item.add("reasonRelated", true);
   }
-  return out;
+  return written(items);
 }
 auto creditIn(const Snapshot& snap) {
   return [&snap](i64 id) {
@@ -728,7 +727,7 @@ std::vector<i64> visualNeighbours(i64 sourceId, std::size_t limit) {
  * nothing about content. With search by description on, items that look alike are mixed in.
  */
 Json moreLikeThis(i64 id, std::size_t limit) {
-  Json source = withReasons({id}, [](i64) { return Reason{}; });
+  const MediaItems source = mediaInOrder({id});
   if (source.empty()) throw HttpError(404, "Media not found");
   const auto total = double(db().count("SELECT COUNT(*) FROM media"));
   std::vector<SharedTag> weighted;
@@ -756,7 +755,7 @@ Json moreLikeThis(i64 id, std::size_t limit) {
     const auto it = rarest.find(media);
     return it == rarest.end() ? Reason{} : Reason{&weighted[it->second].name, false};
   });
-  return {{"source", std::move(source[0])}, {"items", std::move(items)}, {"ranking", visual.empty() ? "tags" : "visual"}};
+  return {{"source", written(source[0].text)}, {"items", std::move(items)}, {"ranking", visual.empty() ? "tags" : "visual"}};
 }
 
 }  // namespace
