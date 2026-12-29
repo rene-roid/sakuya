@@ -1,5 +1,7 @@
 #include "app/auth.hpp"
 
+#include <array>
+
 #include <unordered_map>
 
 #include "app/config.hpp"
@@ -129,7 +131,8 @@ void save(bool enabled, const std::string& secret) {
   app().config.authSecret = secret;
 }
 
-/** Keeps the login as it is when the file doesn't parse (someone mid-edit) or turns it on with no password. */
+}  // namespace
+
 void reloadAuth() {
   App& a = app();
   // Gone, or an editor caught between its two steps: an absent file reads as the defaults, login off.
@@ -150,8 +153,6 @@ void reloadAuth() {
   a.config.authSecret = next.authSecret;
   logInfo(std::string("[sakuya] login ") + (next.authEnabled ? "password updated" : "turned off") + " from " + a.configFile);
 }
-
-}  // namespace
 
 std::string issueToken(i64 now) {
   const std::string expiry = std::to_string(now + SESSION_MS);
@@ -242,7 +243,7 @@ void watchConfigFile() {
   // Asking for the date and not watching the file: editors save by replacing it, which a watch misses.
   auto stamp = [] {
     const auto stat = statFile(app().configFile);
-    return stat ? std::pair(stat->mtimeMs, stat->inode) : std::pair<i64, u64>(0, 0);
+    return stat ? std::array<i64, 3>{stat->mtimeMs, stat->size, i64(stat->inode)} : std::array<i64, 3>{};
   };
   setRepeating(2000, [stamp, last = stamp()]() mutable {
     if (const auto now = stamp(); now != last) {

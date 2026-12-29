@@ -191,8 +191,8 @@ Ref process(const Source* source, Ref image, const ImageOptions& o) {
   }
   if (scales)
     image.apply([&](VipsImage* in, VipsImage** out) {
-      return vips_resize(in, out, 1 / shrink.h, "vscale", 1 / shrink.v, "kernel", o.cubic ? VIPS_KERNEL_CUBIC : VIPS_KERNEL_LANCZOS3,
-                         nullptr);
+      return vips_resize(in, out, 1 / shrink.h, "vscale", 1 / shrink.v, "kernel",
+                         o.cubic ? VIPS_KERNEL_CUBIC : o.linear ? VIPS_KERNEL_LINEAR : VIPS_KERNEL_LANCZOS3, nullptr);
     });
   if (turned) {
     intoMemory(image);

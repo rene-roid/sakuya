@@ -48,6 +48,7 @@ struct ImageOptions {
   Fit fit = Fit::Inside;
   bool withoutEnlargement = false;
   bool cubic = false;
+  bool linear = false;
   bool grey = false;
   /** Put transparent parts on this colour. */
   std::optional<std::array<double, 3>> flatten;

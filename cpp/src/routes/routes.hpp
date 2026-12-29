@@ -25,6 +25,8 @@ struct AttachedFolder {
   Json folder;
   bool created;
 };
+/** One library as the API shows it; null when there is none. */
+Json libraryJson(i64 id);
 /** Attach a folder to a library, or find the one already there. */
 AttachedFolder attachFolder(i64 libraryId, const std::string& path);
 /** Why the folder can't be attached (another library covers it), or nothing when it can. */

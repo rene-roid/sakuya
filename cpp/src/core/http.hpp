@@ -52,6 +52,8 @@ class Request {
   /** A whole number of at least 0, or a 400. */
   i64 id(std::string_view name = "id") const;
   std::optional<std::string> query(std::string_view name) const;
+  /** Every value of a parameter that can be given more than once. */
+  std::vector<std::string> queryAll(std::string_view name) const;
   /** Every query parameter, as an object of strings for `Input`. */
   Json queryObject() const;
   std::string header(const char* name) const;
@@ -62,6 +64,8 @@ class Request {
   const Json& body();
   /** The multipart body. Reads it all, with the app lock released. */
   Form form();
+  /** The body as it is, into a file at `path`, with the app lock released. Nothing is left there when it fails. */
+  void saveBody(const std::string& path);
 
   httplib::Request& raw() { return raw_; }
   const httplib::Request& raw() const { return raw_; }

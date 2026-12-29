@@ -50,6 +50,30 @@ void moveInto(const std::string& from, const std::string& to) {
   removeAll(from);
 }
 
+/**
+ * A folder with all it holds. std::filesystem::copy gives a folder its mode before filling it, and so fails
+ * on a read-only one.
+ */
+void copyTree(const fs::path& from, const fs::path& to, fs::copy_options existing) {
+  std::error_code ignored;
+  fs::create_directory(to);
+  for (const auto& entry : fs::directory_iterator(from)) {
+    const auto dst = to / entry.path().filename();
+    if (entry.is_symlink()) {
+      if (fs::exists(fs::symlink_status(dst))) {
+        if (existing == fs::copy_options::skip_existing) continue;
+        fs::remove_all(dst);
+      }
+      fs::copy_symlink(entry.path(), dst);
+    } else if (entry.is_directory()) {
+      copyTree(entry.path(), dst, existing);
+    } else if (entry.is_regular_file()) {
+      fs::copy_file(entry.path(), dst, existing);
+    }
+  }
+  fs::permissions(to, fs::status(from).permissions(), ignored);
+}
+
 void discard(const std::string& dir) {
   if (const auto stat = statFile(dir, true); stat && !stat->isLink)
     for (const auto& entry : listDir(dir))
@@ -64,7 +88,7 @@ void takePlace(const std::string& staging, const std::string& to) {
   if (!exists(to)) {
     renameFile(staging, to);
   } else {
-    fs::copy(P(to), P(staging), fs::copy_options::recursive | fs::copy_options::skip_existing | fs::copy_options::copy_symlinks);
+    copyTree(P(to), P(staging), fs::copy_options::skip_existing);
     const std::string aside = movedAside(to);
     try {
       renameFile(to, aside);
@@ -168,7 +192,7 @@ void migrateDataDir(const std::string& from, const std::string& to) {
   makeDirs(staging);
   mark(staging);
   try {
-    fs::copy(P(from), P(staging), fs::copy_options::recursive | fs::copy_options::overwrite_existing | fs::copy_options::copy_symlinks);
+    copyTree(P(from), P(staging), fs::copy_options::overwrite_existing);
     const std::string src = joinPath(from, "tbge.db");
     if (exists(src)) {
       const std::string copy = joinPath(staging, "tbge.db");

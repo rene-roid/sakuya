@@ -245,6 +245,20 @@ Form Request::form() {
   return form;
 }
 
+void Request::saveBody(const std::string& path) {
+  Unlocked reading;
+  Finally discard([&] { removeAll(path); });
+  std::ofstream out(P(path), std::ios::binary);
+  const bool framed = raw_.has_header("Content-Length") || raw_.has_header("Transfer-Encoding");
+  const bool ok = !reader_ || !framed || (*reader_)([&](const char* data, std::size_t n) {
+    return static_cast<bool>(out.write(data, static_cast<std::streamsize>(n)));
+  });
+  out.close();
+  if (out.fail()) throw HttpError(507, "Could not store the upload: is the disk full?");
+  if (!ok) throw HttpError(400, "The upload was cut short");
+  discard.dismiss();
+}
+
 // --- Request -------------------------------------------------------------------------------------------
 
 const std::string& Request::method() const { return raw_.method; }
@@ -265,6 +279,13 @@ i64 Request::id(std::string_view name) const {
 std::optional<std::string> Request::query(std::string_view name) const {
   const auto it = raw_.params.find(std::string(name));
   return it == raw_.params.end() ? std::nullopt : std::optional(it->second);
+}
+
+std::vector<std::string> Request::queryAll(std::string_view name) const {
+  std::vector<std::string> out;
+  const auto [from, to] = raw_.params.equal_range(std::string(name));
+  for (auto it = from; it != to; ++it) out.push_back(validUtf8(it->second));
+  return out;
 }
 
 Json Request::queryObject() const {

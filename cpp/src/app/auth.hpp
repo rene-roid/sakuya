@@ -23,6 +23,8 @@ bool isCrossSite(const Request& req);
 
 void registerAuthRoutes(Router& router);
 
+/** Read the auth section again. A file that is gone, broken or asks for a login without a password changes nothing. */
+void reloadAuth();
 /** Pick up a hand edit of the config file's auth section, so a forgotten password is fixed by editing it. */
 void watchConfigFile();
 

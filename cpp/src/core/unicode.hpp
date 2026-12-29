@@ -16,6 +16,20 @@ std::string collapseSpace(std::string_view s, std::string_view with);
 
 /** A letter, digit or combining mark of any script: \p{L}\p{N}\p{M}. */
 bool isWordChar(char32_t c);
+/** \p{L} */
+bool isLetter(char32_t c);
+/** \p{N} */
+bool isNumber(char32_t c);
+
+/** Unicode's composed form (NFC): an e and an accent become the one letter. Broken UTF-8 is repaired first. */
+std::string composed(std::string_view s);
+
+/** White space in JavaScript's sense: \s. */
+bool isSpace(char32_t c);
+/** A letter or digit of any script: \p{L}\p{N}. */
+bool isLetterOrDigit(char32_t c);
+/** Han, Hiragana or Katakana: scripts written without spaces between words. */
+bool isUnspacedScript(char32_t c);
 
 /** Calls `fn(codePoint, bytes)` for each character of valid UTF-8. */
 template <class Fn>
