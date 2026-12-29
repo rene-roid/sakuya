@@ -22,7 +22,7 @@ export function LoginGate() {
   }
 
   return (
-    <div className="grid min-h-screen place-items-center bg-zinc-950 px-4">
+    <div data-window-drag className="grid min-h-screen place-items-center bg-zinc-950 px-4">
       <form
         onSubmit={handleSubmit}
         className="w-full max-w-sm rounded-lg border border-line bg-zinc-900/60 p-6 shadow-lg"

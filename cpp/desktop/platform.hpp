@@ -17,10 +17,19 @@ struct MenuItem {
   bool enabled = true;
   /** Set for one with a check mark. */
   std::optional<bool> checked;
+  /** Of no use inside the window. */
+  bool trayOnly = false;
   static MenuItem separator() { return {}; }
 };
 
-/** The window, the tray icon and the main loop. Every callback comes on the thread that calls `run`. */
+struct WindowState {
+  bool maximized = false, fullscreen = false;
+};
+
+/**
+ * The window, the tray icon and the main loop. Every callback comes on the thread that calls `run`.
+ * The window has no title bar: the page draws one, and calls `minimize` and the ones after it.
+ */
 class Shell : public Timers {
  public:
   struct Options {
@@ -33,8 +42,9 @@ class Shell : public Timers {
     std::string pageScript;
     std::function<void(const std::string& line)> log;
     std::function<void(const std::string& message)> onPageMessage;
-    /** The tray icon was clicked, or Sakuya was started again. */
-    std::function<void()> onOpen;
+    std::function<void(WindowState)> onWindowState;
+    /** The tray icon was clicked, or Sakuya was started again, with `--browser` or without. */
+    std::function<void(bool browser)> onOpen;
     /** The system is ending the session, or asked us to stop. */
     std::function<void()> onStop;
   };
@@ -45,16 +55,28 @@ class Shell : public Timers {
   virtual void quit() = 0;
   /** From any thread: run `fn` on the main one. */
   virtual void post(std::function<void()> fn) = 0;
-  /** In the tray and in the window. */
+  /** In the tray. */
   virtual void setMenu(const std::vector<MenuItem>& items) = 0;
   /** Raise the window, opened at `url` the first time. Closing it only hides it. */
   virtual void show(const std::string& url) = 0;
   /** The server is at a new address: load that, if there is a window. */
   virtual void reload(const std::string& url) = 0;
   virtual void runInPage(const std::string& script) = 0;
+  virtual WindowState windowState() = 0;
+  virtual void minimize() = 0;
+  virtual void toggleMaximize() = 0;
+  /** As its close button does. */
+  virtual void hide() = 0;
+  /** Move the window with the pointer until its button is let go. */
+  virtual void drag() = 0;
+  /** The same for its top edge, on a system where the page covers that. */
+  virtual void resizeTop() = 0;
   /** Waits until the user has closed it. */
   virtual void showError(const std::string& title, const std::string& message) = 0;
 };
+
+/** Whether the page has to offer the top edge for resizing. */
+extern const bool PAGE_COVERS_TOP_EDGE;
 
 void openInBrowser(const std::string& url);
 
@@ -62,17 +84,16 @@ void openInBrowser(const std::string& url);
 std::string originOf(const std::string& url);
 
 /**
- * True when no other copy of the app runs for this user. If one does, it is asked to show its window, unless it
+ * True when no other copy of the app runs for this user. If one does, it is asked to show its window or
+ * open the browser, unless it
  * ends within `waitMs`: the copy an update starts can be up before the old one is gone.
  */
-bool claimInstance(const std::string& dataDir, i64 waitMs);
+bool claimInstance(const std::string& dataDir, i64 waitMs, bool browser);
 
-/** False when there is no lasting path to start: a build run from its folder. */
-bool canStartAtLogin();
 bool startsAtLogin();
 void setStartAtLogin(bool on);
 
-/** False for a copy that no installer or AppImage put there. */
+/** Only an AppImage and what the Windows installer put there can replace themselves; a package manager's copy is its own. */
 bool canUpdate();
 /** The name of the feed's file for this system. */
 std::string feedFile();

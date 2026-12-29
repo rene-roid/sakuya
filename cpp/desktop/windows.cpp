@@ -1,5 +1,6 @@
-// The window is plain Win32 around WebView2, the browser engine that comes with Windows. Where that is missing,
-// the page opens in the browser and the tray icon is all there is of the app.
+// The window is plain Win32 around WebView2, the browser engine that comes with Windows 11 and most of
+// Windows 10. Where it is missing the app installs it, and if that fails the page opens in the browser and the
+// tray icon is all there is of the app.
 #include <windows.h>
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -10,20 +11,25 @@
 #include <atomic>
 #include <map>
 #include <mutex>
+#include <thread>
 
 #include "core/paths.hpp"
+#include "core/process.hpp"
 #include "platform.hpp"
 #include "resource.h"
 
 namespace sakuya::desktop {
 namespace {
 
+/** Microsoft's installer of WebView2, 2 MB. It gets the rest itself, for this user alone if need be. */
+constexpr const char* RUNTIME_URL = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
+
 constexpr const wchar_t* HOST_CLASS = L"SakuyaDesktopHost";
 constexpr const wchar_t* WINDOW_CLASS = L"SakuyaDesktopWindow";
 constexpr const wchar_t* APP_ID = L"io.github.rene-roid.sakuya";  // as in the installer's shortcuts
 constexpr UINT WM_OPEN = WM_APP + 1, WM_TASKS = WM_APP + 2, WM_TRAY = WM_APP + 3;
-/** Menu commands: Windows keeps the low four bits of one in a title bar menu, and those from 0xF000. */
-constexpr UINT FIRST_COMMAND = 0x100, COMMAND_STEP = 0x10;
+constexpr UINT FIRST_COMMAND = 0x100;
+constexpr COLORREF BACKGROUND = RGB(9, 9, 11);  // the page's
 
 std::wstring wide(const std::string& text) { return P(text).wstring(); }
 std::string narrow(const wchar_t* text) { return text ? S(std::filesystem::path(text)) : ""; }
@@ -79,7 +85,7 @@ class WindowsShell : public Shell {
       c.lpszClassName = name;
       c.hIcon = icon_;
       c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-      c.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+      c.hbrBackground = CreateSolidBrush(BACKGROUND);
       c.lpfnWndProc = [](HWND window, UINT message, WPARAM w, LPARAM l) -> LRESULT {
         auto* shell = reinterpret_cast<WindowsShell*>(GetWindowLongPtrW(window, GWLP_USERDATA));
         if (message == WM_NCCREATE)
@@ -128,7 +134,6 @@ class WindowsShell : public Shell {
 
   void setMenu(const std::vector<MenuItem>& items) override {
     items_ = items;
-    if (window_) addToTitleBar();
   }
 
   void show(const std::string& url) override {
@@ -149,6 +154,13 @@ class WindowsShell : public Shell {
     if (view_) view_->ExecuteScript(wide(script).c_str(), nullptr);
   }
 
+  WindowState windowState() override { return {.maximized = window_ && IsZoomed(window_), .fullscreen = fullscreen_}; }
+  void minimize() override { ShowWindow(window_, SW_MINIMIZE); }
+  void toggleMaximize() override { ShowWindow(window_, IsZoomed(window_) ? SW_RESTORE : SW_MAXIMIZE); }
+  void hide() override { ShowWindow(window_, SW_HIDE); }
+  void drag() override { pressFrame(HTCAPTION); }
+  void resizeTop() override { pressFrame(HTTOP); }
+
   void showError(const std::string& title, const std::string& message) override {
     MessageBoxW(window_, wide(message).c_str(), wide(title).c_str(), MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
   }
@@ -158,7 +170,7 @@ class WindowsShell : public Shell {
     if (message == taskbarCreated_) addTrayIcon();
     switch (message) {
       case WM_OPEN:
-        o_.onOpen();
+        o_.onOpen(w != 0);
         return 0;
       case WM_TASKS:
         for (;;) {
@@ -181,13 +193,12 @@ class WindowsShell : public Shell {
         return 0;
       }
       case WM_TRAY:
-        if (LOWORD(l) == WM_LBUTTONUP) o_.onOpen();
+        if (LOWORD(l) == WM_LBUTTONUP) o_.onOpen(false);
         if (LOWORD(l) == WM_RBUTTONUP) showTrayMenu();
         return 0;
       case WM_COMMAND:
-      case WM_SYSCOMMAND:
-        if (const UINT id = UINT(w) & 0xFFF0; id >= FIRST_COMMAND && id < FIRST_COMMAND + items_.size() * COMMAND_STEP) {
-          const auto click = items_[(id - FIRST_COMMAND) / COMMAND_STEP].click;
+        if (const UINT id = LOWORD(w); id >= FIRST_COMMAND && id < FIRST_COMMAND + items_.size()) {
+          const auto click = items_[id - FIRST_COMMAND].click;
           if (click) click();
           return 0;
         }
@@ -204,8 +215,30 @@ class WindowsShell : public Shell {
         case WM_CLOSE:
           ShowWindow(window_, SW_HIDE);
           return 0;
+        case WM_PAINT:
+          paint();
+          return 0;
+        case WM_NCCALCSIZE: {
+          // The frame without its title bar: Windows still gives it the shadow, the other three edges to
+          // resize by, and snapping.
+          if (!w || fullscreen_) break;
+          RECT& area = reinterpret_cast<NCCALCSIZE_PARAMS*>(l)->rgrc[0];
+          const LONG top = area.top;
+          DefWindowProcW(window, message, w, l);
+          area.top = top;
+          // A maximized window reaches past the screen by its frame.
+          const UINT dpi = GetDpiForWindow(window);
+          if (IsZoomed(window)) area.top += GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+          return 0;
+        }
+        case WM_GETMINMAXINFO: {
+          const int dpi = int(GetDpiForWindow(window));
+          reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {MulDiv(420, dpi, 96), MulDiv(360, dpi, 96)};
+          return 0;
+        }
         case WM_SIZE:
           fitView();
+          if (w != SIZE_MINIMIZED) o_.onWindowState(windowState());
           if (controller_) controller_->put_IsVisible(w != SIZE_MINIMIZED);
           return 0;
         case WM_MOVE:
@@ -249,7 +282,7 @@ class WindowsShell : public Shell {
       const auto& item = items_[n];
       const UINT flags = item.label.empty() ? MF_SEPARATOR : MF_STRING | (item.enabled ? 0 : MF_GRAYED) | (item.checked.value_or(false) ? MF_CHECKED : 0);
       // "&" would underline the letter after it.
-      AppendMenuW(menu, flags, FIRST_COMMAND + n * COMMAND_STEP, wide(replaceAll(item.label, "&", "&&")).c_str());
+      AppendMenuW(menu, flags, FIRST_COMMAND + n, wide(replaceAll(item.label, "&", "&&")).c_str());
     }
     return menu;
   }
@@ -262,13 +295,6 @@ class WindowsShell : public Shell {
     PostMessageW(host_, WM_NULL, 0, 0);
     DestroyMenu(menu);
   }
-  /** The title bar's own menu: a right click on it, or Alt and the space bar. */
-  void addToTitleBar() {
-    GetSystemMenu(window_, TRUE);
-    HMENU menu = GetSystemMenu(window_, FALSE);
-    InsertMenuW(menu, 0, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(makeMenu()), wide(o_.title).c_str());
-    InsertMenuW(menu, 1, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
-  }
 
   // --- Window ---
 
@@ -277,13 +303,15 @@ class WindowsShell : public Shell {
     const int dpi = int(GetDpiForSystem());
     window_ = CreateWindowExW(0, WINDOW_CLASS, wide(o_.title).c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(1400, dpi, 96),
                               MulDiv(900, dpi, 96), nullptr, nullptr, GetModuleHandleW(nullptr), this);
-    DWORD light = 1, size = sizeof light;
-    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", RRF_RT_REG_DWORD,
-                 nullptr, &light, &size);
-    const BOOL dark = !light;
+    // Its size was worked out before `window_` was known, so with a title bar.
+    SetWindowPos(window_, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    const BOOL dark = TRUE;  // as the page always is, so the thin border matches
     DwmSetWindowAttribute(window_, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
-    addToTitleBar();
     makeDirs(o_.storageDir);
+    startView();
+  }
+
+  void startView() {
     const HRESULT started = createEnvironment_(
         nullptr, wide(o_.storageDir).c_str(), nullptr,
         new HANDLER(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, HRESULT, ICoreWebView2Environment*)([this](HRESULT result, ICoreWebView2Environment* environment) {
@@ -301,6 +329,7 @@ class WindowsShell : public Shell {
   }
 
   void noWebView(HRESULT why) {
+    if (why == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) && !std::exchange(triedRuntime_, true)) return installRuntime();
     char code[16];
     std::snprintf(code, sizeof code, "0x%08lx", static_cast<unsigned long>(why));
     o_.log(std::string("[desktop] WebView2 does not start (") + code + "): Sakuya opens in the browser");
@@ -310,6 +339,48 @@ class WindowsShell : public Shell {
       DestroyWindow(window);
       openInBrowser(url);
     });
+  }
+
+  void installRuntime() {
+    o_.log("[desktop] this system has no WebView2; installing it");
+    installing_ = true;
+    InvalidateRect(window_, nullptr, TRUE);
+    std::thread([this] {
+      std::string error;
+      try {
+        const std::string file = joinPath(o_.storageDir, "MicrosoftEdgeWebview2Setup.exe");
+        for (const auto& [program, args] : {std::pair<std::string, std::vector<std::string>>{
+                                                "curl", {"--fail", "--location", "--silent", "--show-error", "--proto", "=https", "--output", file, RUNTIME_URL}},
+                                            {file, {"/silent", "/install"}}})
+          if (const auto result = runProgram(program, args); result.code)
+            throw std::runtime_error(program + " exited with " + std::to_string(result.code) + " " + trim(result.err));
+        removeFile(file);
+      } catch (const std::exception& err) {
+        error = err.what();
+      }
+      post([this, error] {
+        installing_ = false;
+        InvalidateRect(window_, nullptr, TRUE);
+        if (!error.empty()) o_.log("[desktop] installing WebView2 failed: " + error);
+        startView();
+      });
+    }).detach();
+  }
+
+  void paint() {
+    PAINTSTRUCT area;
+    HDC canvas = BeginPaint(window_, &area);
+    if (installing_) {
+      RECT bounds;
+      GetClientRect(window_, &bounds);
+      HFONT font = CreateFontW(-MulDiv(15, int(GetDpiForWindow(window_)), 96), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+      const auto before = SelectObject(canvas, font);
+      SetBkMode(canvas, TRANSPARENT);
+      SetTextColor(canvas, RGB(161, 161, 170));
+      DrawTextW(canvas, L"Getting Sakuya ready. This happens once and takes about a minute.", -1, &bounds, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+      DeleteObject(SelectObject(canvas, before));
+    }
+    EndPaint(window_, &area);
   }
 
   void setUpView() {
@@ -368,10 +439,26 @@ class WindowsShell : public Shell {
           setFullscreen(!fullscreen_);
         }),
         &token);
+    // White otherwise, until the page is there.
+    ICoreWebView2Controller2* controller = nullptr;
+    if (SUCCEEDED(controller_->QueryInterface(IID_ICoreWebView2Controller2, reinterpret_cast<void**>(&controller)))) {
+      controller->put_DefaultBackgroundColor({255, GetRValue(BACKGROUND), GetGValue(BACKGROUND), GetBValue(BACKGROUND)});
+      controller->Release();
+    }
     fitView();
     controller_->put_IsVisible(TRUE);
     view_->Navigate(wide(url_).c_str());
     controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+  }
+
+  /** As if the pointer, whose button went down in the page, had pressed that part of the frame. */
+  void pressFrame(WPARAM part) {
+    // Let go by now: the window would stick to the pointer.
+    if (!(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000)) return;
+    POINT at;
+    GetCursorPos(&at);
+    ReleaseCapture();
+    PostMessageW(window_, WM_NCLBUTTONDOWN, part, MAKELPARAM(at.x, at.y));
   }
 
   void fitView() {
@@ -413,7 +500,7 @@ class WindowsShell : public Shell {
   ICoreWebView2Controller* controller_ = nullptr;
   ICoreWebView2* view_ = nullptr;
   std::string url_;
-  bool fullscreen_ = false;
+  bool fullscreen_ = false, installing_ = false, triedRuntime_ = false;
   WINDOWPLACEMENT before_{};
 };
 
@@ -437,11 +524,13 @@ bool hasRunEntry(const wchar_t* name) {
 
 std::unique_ptr<Shell> Shell::create(Options options) { return std::make_unique<WindowsShell>(std::move(options)); }
 
+const bool PAGE_COVERS_TOP_EDGE = true;
+
 void openInBrowser(const std::string& url) {
   if (startsWith(url, "http:") || startsWith(url, "https:")) ShellExecuteW(nullptr, L"open", wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
-bool claimInstance(const std::string&, i64 waitMs) {
+bool claimInstance(const std::string&, i64 waitMs, bool browser) {
   // It goes with the process, however that ends.
   HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\SakuyaDesktop");
   const DWORD got = WaitForSingleObject(mutex, DWORD(waitMs));
@@ -450,12 +539,11 @@ bool claimInstance(const std::string&, i64 waitMs) {
     DWORD process = 0;
     GetWindowThreadProcessId(other, &process);
     AllowSetForegroundWindow(process);
-    PostMessageW(other, WM_OPEN, 0, 0);
+    PostMessageW(other, WM_OPEN, browser, 0);
   }
   return false;
 }
 
-bool canStartAtLogin() { return true; }
 bool startsAtLogin() { return hasRunEntry(RUN_NAME) || hasRunEntry(OLD_RUN_NAME); }
 void setStartAtLogin(bool on) {
   for (const wchar_t* name : {RUN_NAME, OLD_RUN_NAME}) {

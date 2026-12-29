@@ -235,6 +235,7 @@ export function Navbar() {
     <>
       <div
         ref={barRef}
+        data-window-drag
         className="sticky top-0 z-40 flex flex-wrap items-center transition-transform duration-300 max-md:nav-hidden:-translate-y-full gap-x-2 gap-y-2 border-b border-line bg-zinc-950/75 px-4 py-2 backdrop-blur-xl md:h-[60px] md:flex-nowrap md:gap-x-4 md:px-5 md:py-0 glass:border-white/[0.06] glass:bg-[#0b0b0e]/70 glass:backdrop-blur-2xl"
       >
         <Link to="/" aria-label="Sakuya, dashboard" className="flex shrink-0 items-center gap-2">
@@ -275,7 +276,7 @@ export function Navbar() {
             }
           />
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-2 glass:gap-1 glass:md:ml-0">
+        <div className="ml-auto mr-(--frame-w) flex shrink-0 items-center gap-2 glass:gap-1 glass:md:ml-0">
           <JobsButton />
           <LockButton />
           <button

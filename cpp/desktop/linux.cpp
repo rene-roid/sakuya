@@ -42,23 +42,27 @@ struct Gtk {
   X(void, gtk_window_present, (void*))                                                                \
   X(void, gtk_window_fullscreen, (void*))                                                             \
   X(void, gtk_window_unfullscreen, (void*))                                                           \
+  X(void, gtk_window_iconify, (void*))                                                                \
+  X(void, gtk_window_maximize, (void*))                                                               \
+  X(void, gtk_window_unmaximize, (void*))                                                             \
+  X(void, gtk_window_set_titlebar, (void*, void*))                                                    \
+  X(void, gtk_window_begin_move_drag, (void*, int button, int x, int y, unsigned time))               \
   X(void*, gtk_box_new, (int, int))                                                                   \
-  X(void, gtk_box_pack_start, (void*, void*, int, int, unsigned))                                     \
   X(void, gtk_container_add, (void*, void*))                                                          \
   X(void, gtk_widget_show, (void*))                                                                   \
   X(void, gtk_widget_show_all, (void*))                                                               \
   X(void, gtk_widget_hide, (void*))                                                                   \
-  X(int, gtk_widget_get_visible, (void*))                                                             \
+  X(void, gtk_widget_set_name, (void*, const char*))                                                  \
+  X(void, gtk_widget_set_size_request, (void*, int, int))                                             \
+  X(void*, gtk_widget_get_window, (void*))                                                            \
   X(void, gtk_widget_grab_focus, (void*))                                                             \
   X(void, gtk_widget_set_sensitive, (void*, int))                                                     \
   X(void, gtk_widget_destroy, (void*))                                                                \
-  X(void*, gtk_menu_bar_new, ())                                                                      \
   X(void*, gtk_menu_new, ())                                                                          \
   X(void*, gtk_menu_item_new_with_label, (const char*))                                               \
   X(void*, gtk_check_menu_item_new_with_label, (const char*))                                         \
   X(void, gtk_check_menu_item_set_active, (void*, int))                                               \
   X(void*, gtk_separator_menu_item_new, ())                                                           \
-  X(void, gtk_menu_item_set_submenu, (void*, void*))                                                  \
   X(void, gtk_menu_shell_append, (void*, void*))                                                      \
   X(void*, gtk_message_dialog_new, (void*, int, int, int, const char*, ...))                          \
   X(int, gtk_dialog_run, (void*))                                                                     \
@@ -68,7 +72,17 @@ struct Gtk {
   X(char*, gtk_file_chooser_get_uri, (void*))                                                         \
   X(int, gtk_native_dialog_run, (void*))                                                              \
   X(int, gdk_event_get_keyval, (const void*, unsigned*))                                              \
-  X(int, gdk_event_get_state, (const void*, unsigned*))
+  X(int, gdk_event_get_state, (const void*, unsigned*))                                               \
+  X(void*, gtk_css_provider_new, ())                                                                  \
+  X(int, gtk_css_provider_load_from_data, (void*, const char*, long length, void**))                  \
+  X(void, gtk_style_context_add_provider_for_screen, (void*, void*, unsigned priority))               \
+  X(void*, gdk_screen_get_default, ())                                                                \
+  X(int, gdk_window_get_state, (void*))                                                               \
+  X(void*, gdk_window_get_display, (void*))                                                           \
+  X(void*, gdk_window_get_device_position, (void*, void* device, int* x, int* y, unsigned* state))    \
+  X(void*, gdk_display_get_default_seat, (void*))                                                     \
+  X(void*, gdk_seat_get_pointer, (void*))                                                             \
+  X(void, gdk_device_get_position, (void*, void** screen, int* x, int* y))
 #define X(ret, name, args) ret(*name) args = nullptr;
   GTK_FUNCTIONS(X)
 #undef X
@@ -78,6 +92,7 @@ struct WebKit {
 #define WEBKIT_FUNCTIONS(X)                                                                 \
   X(std::size_t, webkit_web_view_get_type, ())                                              \
   X(void, webkit_web_view_load_uri, (void*, const char*))                                   \
+  X(void, webkit_web_view_set_background_color, (void*, const double* rgba))                \
   X(void, webkit_web_view_reload, (void*))                                                  \
   X(double, webkit_web_view_get_zoom_level, (void*))                                        \
   X(void, webkit_web_view_set_zoom_level, (void*, double))                                  \
@@ -152,8 +167,10 @@ bool loadIndicator(Indicator& i) {
 }
 
 // From the GTK, GDK and WebKit headers.
-constexpr int SHIFT = 1 << 0, CONTROL = 1 << 2, MOD_ALT = 1 << 3;
-constexpr unsigned KEY_ALT_L = 0xffe9, KEY_ALT_R = 0xffea, KEY_F5 = 0xffc2, KEY_F11 = 0xffc8, KEY_KP_ADD = 0xffab, KEY_KP_SUBTRACT = 0xffad;
+constexpr int CONTROL = 1 << 2, MOD_ALT = 1 << 3;
+constexpr unsigned BUTTON1 = 1 << 8;
+constexpr int MAXIMIZED = 1 << 2, FULLSCREEN = 1 << 4;
+constexpr unsigned KEY_F5 = 0xffc2, KEY_F11 = 0xffc8, KEY_KP_ADD = 0xffab, KEY_KP_SUBTRACT = 0xffad;
 constexpr int NEW_WINDOW_ACTION = 1, RESPONSE = 2;
 constexpr int RESPONSE_ACCEPT = -3;
 
@@ -194,7 +211,6 @@ class GtkShell : public Shell {
       i.app_indicator_set_menu(tray_, makeMenu());
       i.app_indicator_set_status(tray_, 1);
     }
-    if (menuItem_) g.gtk_menu_item_set_submenu(menuItem_, makeMenu());
   }
 
   void show(const std::string& url) override {
@@ -214,6 +230,30 @@ class GtkShell : public Shell {
     if (view_) w.webkit_web_view_run_javascript(view_, script.c_str(), nullptr, nullptr, nullptr);
   }
 
+  WindowState windowState() override {
+    void* window = window_ ? g.gtk_widget_get_window(window_) : nullptr;
+    const int state = window ? g.gdk_window_get_state(window) : 0;
+    return {.maximized = (state & MAXIMIZED) != 0, .fullscreen = (state & FULLSCREEN) != 0};
+  }
+  void minimize() override { g.gtk_window_iconify(window_); }
+  void toggleMaximize() override {
+    if (windowState().maximized) g.gtk_window_unmaximize(window_);
+    else g.gtk_window_maximize(window_);
+  }
+  void hide() override { g.gtk_widget_hide(window_); }
+  void drag() override {
+    void* window = g.gtk_widget_get_window(window_);
+    void* pointer = g.gdk_seat_get_pointer(g.gdk_display_get_default_seat(g.gdk_window_get_display(window)));
+    int x = 0, y = 0;
+    unsigned state = 0;
+    g.gdk_window_get_device_position(window, pointer, &x, &y, &state);
+    // Let go by now: the window would stick to the pointer.
+    if (!(state & BUTTON1)) return;
+    g.gdk_device_get_position(pointer, nullptr, &x, &y);
+    g.gtk_window_begin_move_drag(window_, 1, x, y, 0);
+  }
+  void resizeTop() override {}  // the frame has edges of its own, outside the page
+
   void showError(const std::string& title, const std::string& message) override {
     void* dialog = g.gtk_message_dialog_new(window_, 1, 3, 2, "%s\n\n%s", title.c_str(), message.c_str());
     g.gtk_window_set_title(dialog, o_.title.c_str());
@@ -228,7 +268,6 @@ class GtkShell : public Shell {
     g.g_signal_connect_data(object, signal, reinterpret_cast<Callback>(handler), data, nullptr, 0);
   }
 
-  /** GTK owns it once it is attached. The tray and the window each need their own. */
   void* makeMenu() {
     void* menu = g.gtk_menu_new();
     for (const auto& item : items_) {
@@ -268,13 +307,27 @@ class GtkShell : public Shell {
     window_ = g.gtk_window_new(0);
     g.gtk_window_set_title(window_, o_.title.c_str());
     g.gtk_window_set_default_size(window_, 1400, 900);
+    g.gtk_widget_set_size_request(window_, 420, 360);
     g.gtk_window_set_icon_from_file(window_, o_.icon.c_str(), nullptr);
+    // One that is never shown: the window keeps its shadow and edges, and the page draws the title bar.
+    g.gtk_window_set_titlebar(window_, g.gtk_box_new(0, 0));
+    g.gtk_widget_set_name(window_, "sakuya");
+    // The page's color until it is there. And without a compositor the edges are a solid band, in the theme's.
+    void* style = g.gtk_css_provider_new();
+    g.gtk_css_provider_load_from_data(style, 
+                                      "#sakuya { background: #09090b; }"
+                                      ".solid-csd decoration { margin: 3px; background: #27272a; border: none; box-shadow: none; }",
+                                      -1, nullptr);
+    g.gtk_style_context_add_provider_for_screen(g.gdk_screen_get_default(), style, 600);
+    connect(window_, "window-state-event", +[](void*, void*, void* data) {
+      self(data).o_.onWindowState(self(data).windowState());
+      return 0;
+    }, this);
     connect(window_, "delete-event", +[](void* window, void*, void* data) {
       self(data).g.gtk_widget_hide(window);
       return 1;
     }, this);
-    connect(window_, "key-press-event", +[](void*, void* event, void* data) { return self(data).onKey(event, true); }, this);
-    connect(window_, "key-release-event", +[](void*, void* event, void* data) { return self(data).onKey(event, false); }, this);
+    connect(window_, "key-press-event", +[](void*, void* event, void* data) { return self(data).onKey(event); }, this);
 
     const std::string cache = joinPath(o_.storageDir, "cache");
     makeDirs(cache);
@@ -300,6 +353,8 @@ class GtkShell : public Shell {
     w.webkit_user_content_manager_register_script_message_handler(scripts, "sakuya");
 
     view_ = g.g_object_new(w.webkit_web_view_get_type(), "web-context", context, "user-content-manager", scripts, nullptr);
+    constexpr double background[] = {9 / 255., 9 / 255., 11 / 255., 1};  // the page's
+    w.webkit_web_view_set_background_color(view_, background);
     void* settings = w.webkit_web_view_get_settings(view_);
     w.webkit_settings_set_enable_developer_extras(settings, 1);
     w.webkit_settings_set_enable_write_console_messages_to_stdout(settings, 1);
@@ -309,16 +364,8 @@ class GtkShell : public Shell {
       self(data).w.webkit_web_view_reload(view);
     }, this);
 
-    menuBar_ = g.gtk_menu_bar_new();
-    menuItem_ = g.gtk_menu_item_new_with_label(o_.title.c_str());
-    g.gtk_menu_item_set_submenu(menuItem_, makeMenu());
-    g.gtk_menu_shell_append(menuBar_, menuItem_);
-    void* box = g.gtk_box_new(1, 0);
-    g.gtk_box_pack_start(box, menuBar_, 0, 0, 0);
-    g.gtk_box_pack_start(box, view_, 1, 1, 0);
-    g.gtk_container_add(window_, box);
-    g.gtk_widget_show_all(box);
-    g.gtk_widget_hide(menuBar_);  // Alt shows it
+    g.gtk_container_add(window_, view_);
+    g.gtk_widget_show(view_);
     g.gtk_widget_grab_focus(view_);
     w.webkit_web_view_load_uri(view_, url.c_str());
   }
@@ -352,28 +399,16 @@ class GtkShell : public Shell {
   }
 
   /** What a browser does with these keys. Everything else goes to the page. */
-  int onKey(void* event, bool pressed) {
+  int onKey(void* event) {
     unsigned key = 0, state = 0;
     g.gdk_event_get_keyval(event, &key);
     g.gdk_event_get_state(event, &state);
-    if (key == KEY_ALT_L || key == KEY_ALT_R) {
-      if (pressed) {
-        altAlone_ = !(state & (CONTROL | SHIFT));
-      } else if (altAlone_) {
-        if (g.gtk_widget_get_visible(menuBar_)) g.gtk_widget_hide(menuBar_);
-        else g.gtk_widget_show(menuBar_);
-      }
-      return 0;
-    }
-    altAlone_ = false;
-    if (!pressed) return 0;
     const bool control = state & CONTROL && !(state & MOD_ALT);
     if (key == KEY_F5 || (control && (key == 'r' || key == 'R'))) {
       w.webkit_web_view_reload(view_);
     } else if (key == KEY_F11) {
-      fullscreen_ = !fullscreen_;
-      if (fullscreen_) g.gtk_window_fullscreen(window_);
-      else g.gtk_window_unfullscreen(window_);
+      if (windowState().fullscreen) g.gtk_window_unfullscreen(window_);
+      else g.gtk_window_fullscreen(window_);
     } else if (control && (key == '+' || key == '=' || key == KEY_KP_ADD)) {
       zoom(1.1);
     } else if (control && (key == '-' || key == KEY_KP_SUBTRACT)) {
@@ -394,13 +429,12 @@ class GtkShell : public Shell {
   void* loop_;
   bool hasWebView_ = false;
   std::vector<MenuItem> items_;
-  void *tray_ = nullptr, *window_ = nullptr, *view_ = nullptr, *menuBar_ = nullptr, *menuItem_ = nullptr;
+  void *tray_ = nullptr, *window_ = nullptr, *view_ = nullptr;
   std::string origin_;
-  bool altAlone_ = false, fullscreen_ = false;
 };
 
 /** Set once the app has a shell; until then a second start has nothing to show. */
-std::function<void()> onSecondStart;
+std::function<void(bool browser)> onSecondStart;
 std::mutex secondStartMutex;
 
 std::string autostartFile() {
@@ -424,9 +458,11 @@ std::unique_ptr<Shell> Shell::create(Options options) {
   }
   if (!shell) shell = std::make_unique<HeadlessShell>(options);
   std::lock_guard lock(secondStartMutex);
-  onSecondStart = [s = shell.get(), open = options.onOpen] { s->post(open); };
+  onSecondStart = [s = shell.get(), open = options.onOpen](bool browser) { s->post([open, browser] { open(browser); }); };
   return shell;
 }
+
+const bool PAGE_COVERS_TOP_EDGE = false;
 
 void openInBrowser(const std::string& url) {
   try {
@@ -436,7 +472,7 @@ void openInBrowser(const std::string& url) {
   }
 }
 
-bool claimInstance(const std::string& dataDir, i64 waitMs) {
+bool claimInstance(const std::string& dataDir, i64 waitMs, bool browser) {
   // The lock goes with the process, however that ends. The socket is how a second start says hello.
   const int lock = open(joinPath(dataDir, "desktop.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
   if (lock < 0) return true;
@@ -450,7 +486,7 @@ bool claimInstance(const std::string& dataDir, i64 waitMs) {
   for (const i64 deadline = nowMs() + waitMs; flock(lock, LOCK_EX | LOCK_NB) != 0; sleepMs(250)) {
     if (nowMs() < deadline) continue;
     const int peer = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    (void)connect(peer, where, sizeof address);
+    if (!connect(peer, where, sizeof address)) (void)!write(peer, browser ? "b" : "w", 1);
     close(peer);
     return false;
   }
@@ -465,26 +501,32 @@ bool claimInstance(const std::string& dataDir, i64 waitMs) {
         sleepMs(1000);
         continue;
       }
+      char what = 'w';
+      (void)!read(peer, &what, 1);
       close(peer);
       std::lock_guard guard(secondStartMutex);
-      if (onSecondStart) onSecondStart();
+      if (onSecondStart) onSecondStart(what == 'b');
     }
   }).detach();
   return true;
 }
 
-// Linux has no login-item API; the XDG autostart folder is what every desktop reads. Only an AppImage has a
-// path that lasts.
-bool canStartAtLogin() { return !getEnv("APPIMAGE").value_or("").empty(); }
+/** The file of ours that lasts: an AppImage runs from a mount that goes away with it. */
+std::string ownFile() {
+  const std::string image = getEnv("APPIMAGE").value_or("");
+  return image.empty() ? executablePath() : image;
+}
+
+// Linux has no login-item API; the XDG autostart folder is what every desktop reads.
 bool startsAtLogin() { return exists(autostartFile()); }
 void setStartAtLogin(bool on) {
   const std::string file = autostartFile();
   if (!on) return removeFile(file);
   makeDirs(dirname(file));
-  writeFile(file, "[Desktop Entry]\nType=Application\nName=Sakuya\nExec=\"" + getEnv("APPIMAGE").value_or("") + "\" --hidden\nTerminal=false\n");
+  writeFile(file, "[Desktop Entry]\nType=Application\nName=Sakuya\nExec=\"" + ownFile() + "\" --hidden\nTerminal=false\n");
 }
 
-bool canUpdate() { return canStartAtLogin(); }
+bool canUpdate() { return !getEnv("APPIMAGE").value_or("").empty(); }
 #if defined(__aarch64__)
 std::string feedFile() { return "latest-linux-arm64.yml"; }
 #else

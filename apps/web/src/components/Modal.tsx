@@ -1,5 +1,18 @@
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 
+/** The open modals, the topmost last. What has to work above every one of them goes into that. */
+let modals: HTMLDialogElement[] = [];
+const modalListeners = new Set<() => void>();
+function setModals(next: HTMLDialogElement[]) {
+  modals = next;
+  for (const listener of modalListeners) listener();
+}
+export const topModal = (): HTMLDialogElement | null => modals[modals.length - 1] ?? null;
+export function onModalsChange(listener: () => void): () => void {
+  modalListeners.add(listener);
+  return () => modalListeners.delete(listener);
+}
+
 /**
  * Opens a `<dialog>` as a modal for as long as the component using it is mounted: focus stays inside,
  * the page behind can't be reached or scrolled (see index.css), and focus returns when it closes.
@@ -28,8 +41,10 @@ export function useModalDialog(onClose?: () => void): RefObject<HTMLDialogElemen
     // The page keeps the width it had while its scrollbar is away, so nothing behind moves.
     root.toggleAttribute('data-has-scrollbar', window.innerWidth > root.clientWidth);
     dialog.showModal();
+    setModals([...modals, dialog]);
     return () => {
       unmounting = true;
+      setModals(modals.filter((open) => open !== dialog));
       dialog.removeEventListener('close', onNativeClose);
       dialog.close();
     };
@@ -73,7 +88,7 @@ export function Modal({
         e.preventDefault();
         onClose?.();
       }}
-      className="fade-in h-full max-h-none w-full max-w-none items-center justify-center bg-zinc-950/80 p-6 text-inherit backdrop-blur backdrop:bg-transparent open:flex"
+      className="fade-in h-full max-h-none w-full max-w-none items-center justify-center bg-zinc-950/80 p-6 pt-[max(24px,var(--frame-h))] text-inherit backdrop-blur backdrop:bg-transparent open:flex"
     >
       <div className={className}>{children}</div>
     </dialog>

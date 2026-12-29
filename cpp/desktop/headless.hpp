@@ -20,6 +20,12 @@ class HeadlessShell : public Shell {
   void show(const std::string& url) override { openInBrowser(url); }
   void reload(const std::string&) override {}
   void runInPage(const std::string&) override {}
+  WindowState windowState() override { return {}; }
+  void minimize() override {}
+  void toggleMaximize() override {}
+  void hide() override {}
+  void drag() override {}
+  void resizeTop() override {}
   void showError(const std::string& title, const std::string& message) override { logError(title + ": " + message); }
 
  private:

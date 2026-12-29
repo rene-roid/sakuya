@@ -1,7 +1,9 @@
 /**
  * The desktop app: runs the server that lies next to it, shows the web UI in a window, and keeps running in
- * the tray when the window is closed. "Start at Login" is in the tray menu and in the window's own (Alt on
- * Linux, a right click on the title bar on Windows), so turning it off is one click from either.
+ * the tray when the window is closed. The page draws the window's title bar, and has the tray's menu in it.
+ *
+ *   --browser           open the browser instead of the window
+ *   --server, --hidden  open nothing: only the server and the tray icon
  */
 #include <httplib.h>
 
@@ -30,7 +32,7 @@ constexpr const char* PAGE_SCRIPT = R"js((() => {
   const post = window.chrome?.webview
     ? (text) => window.chrome.webview.postMessage(text)
     : (text) => window.webkit.messageHandlers.sakuya.postMessage(text);
-  const waiting = new Map(), listeners = new Set();
+  const waiting = new Map(), listeners = new Set(), frameListeners = new Set();
   let last = 0;
   const call = (name, value = null) => new Promise((resolve) => {
     waiting.set(++last, resolve);
@@ -39,8 +41,19 @@ constexpr const char* PAGE_SCRIPT = R"js((() => {
   Object.defineProperty(window, '__sakuyaDesktop', { value: {
     reply(id, value) { waiting.get(id)?.(value); waiting.delete(id); },
     changed(state) { for (const listener of listeners) listener(state); },
+    framed(state) { for (const listener of frameListeners) listener(state); },
   } });
-  Object.defineProperty(window, 'sakuyaDesktop', { value: { updates: {
+  Object.defineProperty(window, 'sakuyaDesktop', { value: { frame: {
+    getState: () => call('frame'),
+    onState(callback) { frameListeners.add(callback); return () => frameListeners.delete(callback); },
+    minimize: () => call('minimize'),
+    toggleMaximize: () => call('maximize'),
+    close: () => call('close'),
+    drag: () => call('drag'),
+    resizeTop: () => call('resizeTop'),
+    menu: () => call('menu'),
+    choose: (label) => call('choose', label),
+  }, updates: {
     getState: () => call('state'),
     onState(callback) { listeners.add(callback); return () => listeners.delete(callback); },
     check: () => call('check'),
@@ -73,24 +86,28 @@ class Log {
   std::ofstream file_;
 };
 
+/** What opens once the server is up. */
+enum class Start { Window, Browser, Hidden };
+
 /** Everything here runs on the main thread, except where a thread is started. */
 class Desktop {
  public:
-  Desktop(const std::string& dataDir, bool hidden)
-      : dataDir_(dataDir), log_(joinPath(dataDir, "desktop.log")), logFile_(joinPath(dataDir, "desktop.log")), wantWindow_(!hidden) {
+  Desktop(const std::string& dataDir, Start start)
+      : dataDir_(dataDir), log_(joinPath(dataDir, "desktop.log")), logFile_(joinPath(dataDir, "desktop.log")), start_(start) {
     shell_ = Shell::create({.title = "Sakuya",
                             .icon = joinPath(dirname(executablePath()), "icon.png"),
                             .storageDir = joinPath(dataDir, "webview"),
                             .pageScript = PAGE_SCRIPT,
                             .log = [this](const std::string& line) { log_.line(line); },
                             .onPageMessage = [this](const std::string& message) { onPageMessage(message); },
-                            .onOpen = [this] { open(); },
+                            .onWindowState = [this](WindowState state) { shell_->runInPage("window.__sakuyaDesktop?.framed(" + dump(frame(state)) + ")"); },
+                            .onOpen = [this](bool browser) { open(browser ? Start::Browser : Start::Window); },
                             .onStop = [this] { quit(); }});
   }
 
   void run() {
     // A new release can be a new AppImage file; point the login entry at the one running now.
-    if (canStartAtLogin() && startsAtLogin()) setStartAtLogin(true);
+    if (startsAtLogin()) setStartAtLogin(true);
     startUpdater();
     refreshMenu();
     startServer();
@@ -110,15 +127,15 @@ class Desktop {
     shell_->quit();
   }
 
-  void open() {
-    if (url_.empty()) wantWindow_ = true;  // still starting; opens once the server is up
-    else shell_->show(url_);
+  void open(Start what) {
+    if (url_.empty()) start_ = what;  // still starting; opens once the server is up
+    else if (what == Start::Window) shell_->show(url_);
+    else if (what == Start::Browser) openInBrowser(url_);
   }
 
   // --- Menu ---
 
   MenuItem updateItem() {
-    if (!updater_) return {.label = "Check for Updates", .enabled = false};
     const Json& state = updater_->state();
     const auto status = state["status"].get<std::string>();
     if (status == "ready")
@@ -130,10 +147,10 @@ class Desktop {
   }
 
   void refreshMenu() {
-    const bool atLogin = startsAtLogin(), autoUpdate = !updater_ || updater_->state()["autoUpdate"].get<bool>();
-    shell_->setMenu({
+    const bool atLogin = startsAtLogin();
+    menu_ = {
         {.label = "Sakuya " SAKUYA_VERSION, .enabled = false},
-        {.label = "Open Sakuya", .click = [this] { open(); }},
+        {.label = "Open Sakuya", .click = [this] { open(Start::Window); }, .trayOnly = true},
         {.label = "Open in Browser", .click = [this] { openInBrowser(url_); }, .enabled = !url_.empty()},
         MenuItem::separator(),
         {.label = "Start at Login",
@@ -142,17 +159,17 @@ class Desktop {
                setStartAtLogin(!atLogin);
                refreshMenu();
              },
-         .enabled = canStartAtLogin(),
          .checked = atLogin},
         MenuItem::separator(),
-        updateItem(),
-        {.label = "Update Automatically",
-         .click = [this, autoUpdate] { updater_->setAutoUpdate(!autoUpdate); },
-         .enabled = updater_ != nullptr,
-         .checked = autoUpdate},
-        MenuItem::separator(),
-        {.label = "Quit Sakuya", .click = [this] { quit(); }},
-    });
+    };
+    if (updater_) {
+      const bool automatic = updater_->state()["autoUpdate"].get<bool>();
+      menu_.push_back(updateItem());
+      menu_.push_back({.label = "Update Automatically", .click = [this, automatic] { updater_->setAutoUpdate(!automatic); }, .checked = automatic});
+      menu_.push_back(MenuItem::separator());
+    }
+    menu_.push_back({.label = "Quit Sakuya", .click = [this] { quit(); }});
+    shell_->setMenu(menu_);
   }
 
   // --- Server ---
@@ -197,8 +214,7 @@ class Desktop {
     url_ = url;
     refreshMenu();
     shell_->reload(url);
-    if (wantWindow_) shell_->show(url);
-    wantWindow_ = false;
+    open(std::exchange(start_, Start::Hidden));
   }
 
   void serverStopped(const std::string& why) {
@@ -286,12 +302,35 @@ class Desktop {
     updater_->start();
   }
 
+  // --- What the page asks for ---
+
+  static Json frame(WindowState state) {
+    return {{"maximized", state.maximized}, {"fullscreen", state.fullscreen}, {"resizeTop", PAGE_COVERS_TOP_EDGE}};
+  }
+
+  Json pageMenu() const {
+    Json out = Json::array();
+    for (const auto& item : menu_)
+      if (!item.trayOnly) out.push_back({{"label", item.label}, {"enabled", item.enabled}, {"checked", item.checked ? Json(*item.checked) : Json()}});
+    return out;
+  }
+
   void onPageMessage(const std::string& text) {
     const Json message = Json::parse(text, nullptr, false);
     if (!message.is_object() || !message.contains("id") || !message["id"].is_number_integer()) return;
     const std::string call = message.value("call", "");
     Json reply;
-    if (updater_) {
+    if (call == "frame") reply = frame(shell_->windowState());
+    else if (call == "minimize") shell_->minimize();
+    else if (call == "maximize") shell_->toggleMaximize();
+    else if (call == "close") shell_->hide();
+    else if (call == "drag") shell_->drag();
+    else if (call == "resizeTop") shell_->resizeTop();
+    else if (call == "menu") reply = pageMenu();
+    else if (call == "choose") {
+      for (const auto& item : menu_)
+        if (item.click && item.enabled && message["value"] == item.label) shell_->post(item.click);
+    } else if (updater_) {
       if (call == "state") reply = updater_->state();
       else if (call == "check") updater_->check(true);
       else if (call == "install") updater_->install();
@@ -310,14 +349,20 @@ class Desktop {
   std::unique_ptr<ReleaseFeed> feed_;
   std::unique_ptr<Updater> updater_;
   std::string url_;
-  bool wantWindow_, quitting_ = false, stopping_ = false;
+  std::vector<MenuItem> menu_;
+  Start start_;
+  bool quitting_ = false, stopping_ = false;
 };
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  bool hidden = false;
-  for (int i = 1; i < argc; i++) hidden |= std::string_view(argv[i]) == "--hidden";
+  Start start = Start::Window;
+  for (int i = 1; i < argc; i++) {
+    const std::string_view arg = argv[i];
+    if (arg == "--browser") start = Start::Browser;
+    if (arg == "--server" || arg == "--hidden") start = Start::Hidden;
+  }
   // The Electron versions start the new AppImage like this as they quit, only to put it in place.
   if (getEnv("APPIMAGE_EXIT_AFTER_INSTALL") == "true") return 0;
 #ifndef _WIN32
@@ -331,8 +376,8 @@ int main(int argc, char** argv) {
   // ~/.sakuya, the folder the server prefers anyway when it exists.
   const std::string dataDir = joinPath(homeDir(), ".sakuya");
   makeDirs(dataDir);
-  if (!claimInstance(dataDir, getEnv("APPIMAGE_SILENT_INSTALL") == "true" ? 15'000 : 0)) return 0;
-  static Desktop desktop(dataDir, hidden);
+  if (!claimInstance(dataDir, getEnv("APPIMAGE_SILENT_INSTALL") == "true" ? 15'000 : 0, start == Start::Browser)) return 0;
+  static Desktop desktop(dataDir, start);
 #ifndef _WIN32
   std::thread([] {
     int signal = 0;

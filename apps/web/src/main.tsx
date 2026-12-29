@@ -5,6 +5,7 @@ import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react
 import type { AuthStatus } from '@sakuya/shared';
 import { App } from './App';
 import { Toaster, toastError } from './components/Toast';
+import { WindowFrame } from './components/WindowFrame';
 import { setUnauthorizedHandler } from './lib/api';
 import { applyUiStyle, storedUiStyle } from './hooks/useUiStyle';
 import './index.css';
@@ -37,6 +38,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       <BrowserRouter future={{ v7_startTransition: true }}>
         <App />
         <Toaster />
+        <WindowFrame />
       </BrowserRouter>
     </QueryClientProvider>
   </React.StrictMode>,

@@ -92,7 +92,7 @@ export function App() {
   // Not the login screen: asking for a password here sends people hunting for one that doesn't exist.
   if (unreachable) {
     return (
-      <div role="alert" className="grid min-h-dvh place-items-center px-6 text-center text-sm text-zinc-400">
+      <div role="alert" data-window-drag className="grid min-h-dvh place-items-center px-6 text-center text-sm text-zinc-400">
         <div>
           <div className="mb-1 text-base font-semibold text-zinc-100">Can't reach the server</div>
           Sakuya may be starting or stopped. This page opens by itself when it answers.

@@ -471,10 +471,11 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd, h
         e.preventDefault();
         handleClose();
       }}
-      className="fade-in m-0 h-full max-h-none w-full max-w-none flex-col overflow-y-auto bg-zinc-950/92 text-inherit outline-none backdrop-blur backdrop:bg-transparent open:flex sm:flex-row sm:overflow-hidden"
+      className="fade-in m-0 h-full max-h-none w-full max-w-none flex-col overflow-y-auto bg-zinc-950/92 text-inherit outline-none backdrop-blur backdrop:bg-transparent open:flex max-sm:pt-(--frame-h) sm:flex-row sm:overflow-hidden"
     >
       <div
         ref={paneRef}
+        data-window-drag
         className="relative flex min-h-[65vh] min-w-0 flex-1 items-center justify-center p-2 sm:min-h-0 sm:p-10"
       >
         <div className="absolute right-4 top-4 z-10 flex items-center gap-2">
@@ -561,7 +562,10 @@ export function MediaViewer({ items, itemId, onItemChange, onClose, onNearEnd, h
           />
         )}
       </div>
-      <div className="w-full flex-none overflow-y-auto border-t border-line bg-surface p-[18px] sm:w-[340px] sm:border-l sm:border-t-0 sm:p-[22px]">
+      <div
+        data-window-drag
+        className="w-full flex-none overflow-y-auto border-t border-line bg-surface p-[18px] sm:w-[340px] sm:border-l sm:border-t-0 sm:p-[22px] sm:pt-[max(22px,var(--frame-h))]"
+      >
         <div className="mb-0.5 flex items-center gap-1.5 [@media(hover:none)]:-mr-2">
           {renaming ? (
             <input

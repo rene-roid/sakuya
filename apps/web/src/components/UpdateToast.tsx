@@ -21,14 +21,14 @@ const UPGRADE_HINT: Record<InstallKind, ReactNode> = {
 };
 
 /**
- * In the desktop app: download progress, a Restart to update button once the update is ready, and
+ * In a desktop app that updates itself: download progress, a Restart to update button once the update is ready, and
  * "updated to X" on the first start after it installed. Everywhere else: one nag per new GitHub
  * release with the upgrade step for how this copy was installed. Dismissing hides that version.
  */
 export function UpdateToast() {
   const desktop = useDesktopUpdates();
   if (desktop) return <DesktopUpdateToast state={desktop} />;
-  return desktopBridge() ? null : <ReleaseToast />;
+  return desktop === null ? <ReleaseToast /> : null;
 }
 
 function ReleaseToast() {
@@ -52,7 +52,7 @@ function ReleaseToast() {
   return (
     <ToastFrame icon={<CircleArrowUp size={16} className="flex-none text-accent" />} onClose={dismiss}>
       Sakuya <span className="font-semibold">{latest}</span> is out — <WhatsNew />
-      <div className="text-[11.5px] text-zinc-500">{UPGRADE_HINT[system.installKind ?? 'source']}</div>
+      <div className="text-[11.5px] text-zinc-500">{desktopBridge() ? 'Install the new package over this one' : UPGRADE_HINT[system.installKind ?? 'source']}</div>
     </ToastFrame>
   );
 }
