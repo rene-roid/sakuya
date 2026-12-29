@@ -1,12 +1,22 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { sqlite } from '../db';
+import { sqlite, ENGAGED } from '../db';
 import { wrap, encodeCursor, decodeCursor, intParam } from '../lib/http';
 import type { SQLQueryBindings } from 'bun:sqlite';
-import { rowToMedia, type MediaSqlRow } from '../lib/rowToMedia';
+import { rowToMedia, mediaInOrder } from '../lib/rowToMedia';
+import {
+  allMedia,
+  cachedUntil,
+  idSet,
+  matchingMedia,
+  shuffleKey,
+  SHUFFLE_RANGE,
+  topByKey,
+  type IdSet,
+  type Ranked,
+} from '../lib/idSets';
 import { bumpTasteVersion, tasteVersion } from '../lib/tasteVersion';
 import { Diversifier, diversify, folderOf } from '../lib/diversify';
-import { shuffleSql, SHUFFLE_RANGE } from '../lib/sql';
 import { semanticSearchEnabled } from '../lib/settings';
 import { mediaEmbedding, scoreAll, topAfter } from '../services/semantic';
 import { shelfById, shelfDefs, recordVisit, type ShelfDef } from '../lib/discoverShelves';
@@ -139,6 +149,34 @@ function tagModes(): Map<string, DiscoverTagMode> {
  * Expensive: two aggregates over the whole media_tags table. Go through currentProfile() rather
  * than calling this directly, so the result is cached between requests.
  */
+/** How many items carry each tag. A like or a view changes the profile but not this, so it is kept. */
+function tagUsage(): Map<number, number> {
+  return cachedUntil('tag usage', ['links'], () => {
+    return new Map(sqlite.query('SELECT tag_id, COUNT(*) FROM media_tags GROUP BY tag_id').values() as [number, number][]);
+  });
+}
+
+/** Tags found on the same items as any of `seeds`, and how often. Kept while the strongest tags stay the same. */
+function coOccurring(seeds: number[]): { tagId: number; name: string; co: number }[] {
+  const ids = [...seeds].sort((a, b) => a - b);
+  return cachedUntil(`co-occurring ${ids}`, ['links'], () => {
+    return sqlite
+      .query(
+        `SELECT b.tag_id AS tagId, t.name AS name, COUNT(*) AS co
+         FROM media_tags a
+         JOIN media_tags b ON b.media_id = a.media_id AND b.tag_id <> a.tag_id
+         JOIN tags t ON t.id = b.tag_id
+         WHERE a.tag_id IN (${ids.map(() => '?').join(',')})
+         GROUP BY b.tag_id
+         HAVING co >= ${MIN_CO_OCCURRENCE}`,
+      )
+      .all(...ids) as { tagId: number; name: string; co: number }[];
+  });
+}
+
+const taggedWith = (tagId: number): IdSet =>
+  idSet({ sql: 'SELECT media_id AS id FROM media_tags WHERE tag_id = ?', params: [tagId], kinds: ['links'] });
+
 function buildProfile(): ProfileTag[] {
   const modes = tagModes();
   const withMode = (t: Omit<ProfileTag, 'weight' | 'mode'>): ProfileTag => {
@@ -157,7 +195,6 @@ function buildProfile(): ProfileTag[] {
   const rows = sqlite
     .query(
       `SELECT mt.tag_id AS tagId, t.name AS name,
-              (SELECT COUNT(*) FROM media_tags x WHERE x.tag_id = mt.tag_id) AS usage,
               SUM(CASE WHEN f.media_id IS NOT NULL THEN -${HIDE_PENALTY} * ${decay('f.at')}
                   ELSE m.liked * 5.0 * ${decay('m.liked_at')}
                      + (MIN(m.view_count, 8) * 0.6
@@ -169,14 +206,18 @@ function buildProfile(): ProfileTag[] {
        LEFT JOIN media_feedback f ON f.media_id = m.id AND f.kind = 'hidden'
        -- On media columns only: a condition on f would hold back the filter until every tag row
        -- had been joined, which made the rebuild walk all of media_tags again.
-       WHERE m.liked = 1 OR m.view_count > 0 OR m.watched_seconds > 0 OR m.dwell_seconds > 0
-          OR m.id IN (SELECT media_id FROM media_feedback WHERE kind = 'hidden')
+       WHERE m.id IN (SELECT id FROM media INDEXED BY media_engaged_idx WHERE ${ENGAGED}
+                      UNION SELECT media_id FROM media_feedback WHERE kind = 'hidden')
        GROUP BY mt.tag_id`,
     )
-    .all() as { tagId: number; name: string; usage: number; engagement: number }[];
+    .all() as { tagId: number; name: string; engagement: number }[];
+  const usage = tagUsage();
 
   const profile = rows
-    .map((r) => withMode({ tagId: r.tagId, name: r.name, base: r.engagement / (r.usage + TAG_SMOOTHING), related: false }))
+    .map((r) => {
+      const base = r.engagement / ((usage.get(r.tagId) ?? 0) + TAG_SMOOTHING);
+      return withMode({ tagId: r.tagId, name: r.name, base, related: false });
+    })
     .filter((t) => t.base > 0)
     .sort((a, b) => b.weight - a.weight || b.base - a.base)
     .slice(0, MAX_PROFILE_TAGS);
@@ -187,18 +228,7 @@ function buildProfile(): ProfileTag[] {
   // Adjacent tags: what else shows up on media carrying the top tags. Keeps the feed from
   // collapsing into one tag repeated 60 times.
   const known = new Set(profile.map((t) => t.tagId));
-  const coRows = sqlite
-    .query(
-      `SELECT b.tag_id AS tagId, t.name AS name, COUNT(*) AS co,
-              (SELECT COUNT(*) FROM media_tags x WHERE x.tag_id = b.tag_id) AS usage
-       FROM media_tags a
-       JOIN media_tags b ON b.media_id = a.media_id AND b.tag_id <> a.tag_id
-       JOIN tags t ON t.id = b.tag_id
-       WHERE a.tag_id IN (${seeds.map(() => '?').join(',')})
-       GROUP BY b.tag_id
-       HAVING co >= ${MIN_CO_OCCURRENCE}`,
-    )
-    .all(...seeds.map((s) => s.tagId)) as { tagId: number; name: string; co: number; usage: number }[];
+  const coRows = coOccurring(seeds.map((t) => t.tagId));
 
   // Affinity, not raw co-count: what fraction of this tag's uses sit next to a tag you like.
   // Counting raw co-occurrence instead just resurfaces whatever is most common library-wide,
@@ -213,7 +243,7 @@ function buildProfile(): ProfileTag[] {
       withMode({
         tagId: row.tagId,
         name: row.name,
-        base: (row.co / Math.max(row.usage, 1)) * anchorWeight * ADJACENT_SHARE,
+        base: (row.co / Math.max(usage.get(row.tagId) ?? 0, 1)) * anchorWeight * ADJACENT_SHARE,
         related: true,
       }),
     )
@@ -246,8 +276,13 @@ interface ProfileSnapshot {
   profile: ProfileTag[];
   /** Best raw score any item reaches under this profile; normalises taste into 0..1. */
   maxScore: number;
-  /** Rows in discover_blocked; with none, pages skip that join. */
-  blocked: number;
+  /** By media id: the summed weight of its topK strongest profile tags. */
+  raw: Float64Array;
+  /** By media id: 1 + the index in `credits` of its strongest profile tag, 0 without one. */
+  credit: Uint16Array;
+  credits: ProfileTag[];
+  /** By media id: SEEN and BLOCKED bits. */
+  flags: Uint8Array;
   builtAt: number;
   version: number;
 }
@@ -256,75 +291,66 @@ const snapshots = new Map<number, ProfileSnapshot>();
 let latest: ProfileSnapshot | null = null;
 let nextSnapshotId = 1;
 
-/**
- * Per-item taste scores, one set of rows per live snapshot. Scoring is an aggregate over every
- * media_tags row carrying a profile tag — ~100ms on a 34k-item library — and it used to run on
- * every page. It depends only on the snapshot, so it's computed once when the snapshot is built
- * and pages join against it.
- *
- * TEMP: connection-local and gone on restart, which is what a cache wants; the snapshot ids it's
- * keyed by don't survive a restart either.
- */
-sqlite.exec(`CREATE TEMP TABLE IF NOT EXISTS discover_scores (
-  snapshot INTEGER NOT NULL,
-  media_id INTEGER NOT NULL,
-  raw REAL NOT NULL,
-  best REAL NOT NULL,
-  reason TEXT,
-  related INTEGER,
-  PRIMARY KEY (snapshot, media_id)
-)`);
-/** Media no Discover list may show under a snapshot: hidden items and everything carrying a muted tag. */
-sqlite.exec(`CREATE TEMP TABLE IF NOT EXISTS discover_blocked (
-  snapshot INTEGER NOT NULL,
-  media_id INTEGER NOT NULL,
-  PRIMARY KEY (snapshot, media_id)
-)`);
+/** Opened before the snapshot was built. */
+const SEEN = 1;
+/** Kept off every Discover list: hidden items and everything carrying a muted tag. */
+const BLOCKED = 2;
 
+const idsBy = (sql: string, ...params: SQLQueryBindings[]) =>
+  (sqlite.query(sql).values(...params) as [number][]).map((r) => r[0]);
+
+/** Hidden media and media with a muted tag. */
+function blockedMedia(): number[] {
+  return idsBy(
+    `SELECT media_id FROM media_feedback WHERE kind = 'hidden'
+     UNION
+     SELECT mt.media_id FROM tag_preferences p
+     JOIN tags t ON t.name = p.tag
+     JOIN media_tags mt ON mt.tag_id = t.id
+     WHERE p.mode = 'mute'`,
+  );
+}
+
+/**
+ * Scores every item under the current profile, in arrays indexed by media id. The tags come strongest
+ * first, so the first one to reach an item is the one its card credits, and an item is done after topK.
+ * As a windowed query this took 100 ms on 30k items after every like, and each page then joined it back.
+ */
 function buildSnapshot(): ProfileSnapshot {
   const profile = currentProfile();
-  const id = nextSnapshotId++;
-  const scoring = profile.filter((t) => t.weight > 0);
-  // The placeholder keeps one SQL path when nothing has been liked or viewed yet: no item scores,
-  // so the feed is pure random, which is the right cold start anyway.
-  const rows = scoring.length ? scoring : [{ tagId: -1, name: '', weight: 0, related: false }];
-  // Ranked per item so only its topK strongest tags count; the strongest one is the tag the card
-  // credits, ties going to the lower tag id so the credit can't flip between rebuilds.
-  const topK = discoverTuning.topK > 0 ? discoverTuning.topK : 1_000_000;
-  sqlite
-    .query(
-      `WITH profile(tag_id, weight, name, related) AS (VALUES ${rows.map(() => '(?, ?, ?, ?)').join(', ')}),
-       ranked AS (
-         SELECT mt.media_id, p.weight,
-                ROW_NUMBER() OVER w AS rn,
-                FIRST_VALUE(p.name) OVER w AS reason,
-                FIRST_VALUE(p.related) OVER w AS related
-         FROM media_tags mt JOIN profile p ON p.tag_id = mt.tag_id
-         WINDOW w AS (PARTITION BY mt.media_id ORDER BY p.weight DESC, p.tag_id)
-       )
-       INSERT INTO discover_scores (snapshot, media_id, raw, best, reason, related)
-       SELECT ?, media_id, SUM(weight), MAX(weight), reason, related
-       FROM ranked WHERE rn <= ?
-       GROUP BY media_id`,
-    )
-    .run(...rows.flatMap((t) => [t.tagId, t.weight, t.name, t.related ? 1 : 0]), id, topK);
-  // Scale scores by the best-matching item so the taste half of the mix is comparable to the
-  // random half (which is already 0..1).
-  const best = (
-    sqlite.query(`SELECT MAX(raw) AS best FROM discover_scores WHERE snapshot = ?`).get(id) as { best: number | null }
-  ).best;
-  const { changes: blocked } = sqlite
-    .query(
-      `INSERT OR IGNORE INTO discover_blocked (snapshot, media_id)
-       SELECT ?, media_id FROM media_feedback WHERE kind = 'hidden'
-       UNION
-       SELECT ?, mt.media_id FROM tag_preferences p
-       JOIN tags t ON t.name = p.tag
-       JOIN media_tags mt ON mt.tag_id = t.id
-       WHERE p.mode = 'mute'`,
-    )
-    .run(id, id);
-  return { id, profile, maxScore: best || 1, blocked, builtAt: Date.now(), version: tasteVersion() };
+  const builtAt = Date.now();
+  const size = ((sqlite.query('SELECT MAX(id) AS id FROM media').get() as { id: number | null }).id ?? 0) + 1;
+  const raw = new Float64Array(size);
+  const credit = new Uint16Array(size);
+  const counted = new Uint16Array(size);
+  const flags = new Uint8Array(size);
+  const topK = discoverTuning.topK > 0 ? discoverTuning.topK : Infinity;
+  // Equal weights go to the lower tag id, so the credit can't flip between rebuilds.
+  const credits = profile.filter((t) => t.weight > 0).sort((a, b) => b.weight - a.weight || a.tagId - b.tagId);
+  let maxScore = 0;
+  credits.forEach((tag, i) => {
+    for (const id of taggedWith(tag.tagId).ids) {
+      if (id >= size || counted[id] >= topK) continue;
+      if (!counted[id]++) credit[id] = i + 1;
+      raw[id] += tag.weight;
+      if (raw[id] > maxScore) maxScore = raw[id];
+    }
+  });
+  // Two queries, each with its index: joined by OR they read every media row.
+  for (const id of idsBy('SELECT id FROM media WHERE last_viewed_at <= ?', builtAt)) flags[id] |= SEEN;
+  for (const id of idsBy('SELECT id FROM media WHERE last_viewed_at IS NULL AND view_count > 0')) flags[id] |= SEEN;
+  for (const id of blockedMedia()) if (id < size) flags[id] |= BLOCKED;
+  return {
+    id: nextSnapshotId++,
+    profile,
+    maxScore: maxScore || 1,
+    raw,
+    credit,
+    credits,
+    flags,
+    builtAt,
+    version: tasteVersion(),
+  };
 }
 
 const isCurrent = (built: { version: number; builtAt: number }) =>
@@ -348,8 +374,6 @@ function currentSnapshot(): ProfileSnapshot {
   while (snapshots.size > KEPT_SNAPSHOTS) {
     const oldest = snapshots.keys().next().value!;
     snapshots.delete(oldest);
-    sqlite.query(`DELETE FROM discover_scores WHERE snapshot = ?`).run(oldest);
-    sqlite.query(`DELETE FROM discover_blocked WHERE snapshot = ?`).run(oldest);
   }
   return latest;
 }
@@ -368,7 +392,9 @@ interface FeedStream {
   snapshot: number;
   diversifier: Diversifier;
   /** Sort key and id of the last ranked row fetched; the next chunk starts below it. */
-  after: { key: number; id: number } | null;
+  /** What it ranks; looked up when the first chunk is. */
+  pool: Int32Array | null;
+  after: Ranked | undefined;
   exhausted: boolean;
   served: number[];
   reasons: Map<number, { tag: string | null; related: number | null }>;
@@ -383,7 +409,6 @@ export function resetDiscoverCache(): void {
   streams.clear();
   latest = null;
   latestProfile = null;
-  sqlite.exec(`DELETE FROM discover_scores; DELETE FROM discover_blocked;`);
 }
 
 function newStream(snapshot: number): FeedStream {
@@ -391,7 +416,8 @@ function newStream(snapshot: number): FeedStream {
   return {
     snapshot,
     diversifier: new Diversifier({ window, folderCap, reasonCap, dupDistance, dupWindow, lookahead }),
-    after: null,
+    pool: null,
+    after: undefined,
     exhausted: false,
     served: [],
     reasons: new Map(),
@@ -402,51 +428,83 @@ const invalidCursor = () => Object.assign(new Error('Invalid cursor'), { status:
 const notFound = (what: string) => Object.assign(new Error(`${what} not found`), { status: 404 });
 
 /**
- * The feed's sort key and the joins it needs, under one snapshot. One deterministic key blends
- * taste score with a seeded per-item random value, so the surprise setting is just a mix ratio
- * and the ranked order is reproducible chunk after chunk. Shelves rank with the same key, so a
- * shelf row and its "See all" page agree.
+ * The feed's sort key under one snapshot: a blend of taste score and a seeded per-item random value, so
+ * the surprise setting is just a mix ratio and the ranked order is reproducible chunk after chunk.
+ * Shelves rank with the same key, so a shelf row and its "See all" page agree.
+ *
+ * "Seen" is judged as of the snapshot too. Read live, opening a feed item in the viewer sank it below
+ * the stream's tail and the same scroll served it a second time. Media added since has no score yet.
  */
-function ranking(snap: ProfileSnapshot, surprise: number, seed: number) {
-  // "Seen" is judged as of the snapshot too. Read live, opening a feed item in the viewer sank
-  // it below the stream's tail and the same scroll served it a second time. Items viewed since
-  // only ever score higher under this rule, and those were opened from pages already served.
-  const seen = `(m.last_viewed_at <= ${snap.builtAt} OR (m.last_viewed_at IS NULL AND m.view_count > 0))`;
-  const taste = `MIN(COALESCE(s.raw, 0) / ${snap.maxScore}, 1.0) * (CASE WHEN ${seen} THEN ${SEEN_FACTOR} ELSE 1.0 END)`;
-  const random = `(${shuffleSql('m.id', seed)} / ${SHUFFLE_RANGE}.0)`;
-  return {
-    key: `(${1 - surprise} * ${taste} + ${surprise} * ${random})`,
-    joins: `LEFT JOIN discover_scores s ON s.snapshot = ${snap.id} AND s.media_id = m.id
-            ${snap.blocked ? `LEFT JOIN discover_blocked b ON b.snapshot = ${snap.id} AND b.media_id = m.id` : ''}`,
-    unblocked: snap.blocked ? 'b.media_id IS NULL' : '1',
+function rankKey(snap: ProfileSnapshot, surprise: number, seed: number): (id: number) => number {
+  const { raw, flags, maxScore } = snap;
+  const random = shuffleKey(seed);
+  return (id) => {
+    const known = id < raw.length;
+    const taste = (known ? Math.min(raw[id] / maxScore, 1) : 0) * (known && flags[id] & SEEN ? SEEN_FACTOR : 1);
+    return (1 - surprise) * taste + surprise * (random(id) / SHUFFLE_RANGE);
   };
 }
 
-/** Full media rows for `ids`, in that order, with the credited reason tag on each. */
-function mediaInOrder(ids: number[], reasons: Map<number, { tag: string | null; related: number | null }>): Media[] {
-  const rows = ids.length
-    ? (sqlite
-        .query(
-          `SELECT m.*, l.name AS library_name,
-                  (SELECT COUNT(*) FROM media_tags mt WHERE mt.media_id = m.id) AS tag_count
-           FROM media m
-           LEFT JOIN libraries l ON l.id = m.library_id
-           WHERE m.id IN (${ids.map(() => '?').join(',')})`,
-        )
-        .all(...ids) as MediaSqlRow[])
-    : [];
-  const byId = new Map(rows.map((r) => [r.id, r]));
-  return ids.flatMap((id) => {
-    const row = byId.get(id);
+const isBlocked = (snap: ProfileSnapshot, id: number) => ((snap.flags[id] ?? 0) & BLOCKED) !== 0;
+
+function creditOf(snap: ProfileSnapshot, id: number): { tag: string | null; related: number | null } {
+  const tag = snap.credits[(snap.credit[id] ?? 0) - 1];
+  return tag ? { tag: tag.name, related: tag.related ? 1 : 0 } : { tag: null, related: null };
+}
+
+/** The media a feed or shelf ranks: of one type, on a shelf, and not blocked. */
+function candidates(snap: ProfileSnapshot, type: string | undefined, shelf: ShelfDef | null): Int32Array {
+  // Also what keeps out a tag link that outlived its media row.
+  const pool = type ? matchingMedia([], ['m.type = ?'], [type]) : idSet(allMedia);
+  const free = (id: number) => !isBlocked(snap, id);
+  if (!shelf) return pool.ids.filter(free);
+  const { from, unseen } = shelf;
+  const ids =
+    from === 'related'
+      ? pool.ids.filter((id) => creditOf(snap, id).related === 1)
+      : 'tagId' in from
+        ? taggedWith(from.tagId).ids
+        : Int32Array.from(idsBy(`SELECT id FROM media WHERE ${from.where}`, ...from.params));
+  const opened = `SELECT id FROM media INDEXED BY media_engaged_idx WHERE (${ENGAGED}) AND (liked = 1 OR view_count > 0)`;
+  const engaged = new Set(unseen ? idsBy(opened) : []);
+  return ids.filter((id) => pool.has(id) && free(id) && !engaged.has(id));
+}
+
+/** The next `limit` of `ids` in feed order, with what the variety pass looks at. */
+function rankedRows(
+  snap: ProfileSnapshot,
+  ids: Int32Array,
+  key: (id: number) => number,
+  limit: number,
+  after?: Ranked,
+): { rows: RankedRow[]; last: Ranked | undefined; exhausted: boolean } {
+  const top = topByKey(ids, key, 'desc', limit, after);
+  const found = new Map(
+    (
+      sqlite
+        .query(`SELECT id, path, perceptual_hash FROM media WHERE id IN (SELECT value FROM json_each(?))`)
+        .values(JSON.stringify(top.map((r) => r.id))) as [number, string, string | null][]
+    ).map((r) => [r[0], r]),
+  );
+  const rows = top.flatMap(({ id }) => {
+    const row = found.get(id);
     if (!row) return [];
-    const reason = reasons.get(id);
-    return [rowToMedia({ ...row, reason_tag: reason?.tag ?? null, reason_related: reason?.related ?? null })];
+    const { tag, related } = creditOf(snap, id);
+    return [{ id, path: row[1], hash: row[2], reason: tag, related }];
+  });
+  return { rows, last: top[top.length - 1], exhausted: top.length < limit };
+}
+
+/** Full media rows for `ids`, in that order, with the credited reason tag on each. */
+function withReasons(ids: number[], reasons: Map<number, { tag: string | null; related: number | null }>): Media[] {
+  return mediaInOrder(ids).map((row) => {
+    const reason = reasons.get(row.id);
+    return rowToMedia({ ...row, reason_tag: reason?.tag ?? null, reason_related: reason?.related ?? null });
   });
 }
 
 interface RankedRow {
   id: number;
-  sort_key: number;
   path: string;
   hash: string | null;
   reason: string | null;
@@ -472,18 +530,7 @@ export function discoverFeed(input: z.input<typeof discoverQuerySchema>): MediaL
   // A cursor whose snapshot has aged out falls back to the current one: the rest of that scroll
   // may repeat or miss a few items, which is the old behaviour, but only after 8 rebuilds.
   const snap = (cursor && snapshots.get(cursor.snapshot)) || currentSnapshot();
-  const rank = ranking(snap, query.surprise, query.seed);
-
-  const conds: string[] = [rank.unblocked];
-  const params: SQLQueryBindings[] = [];
-  if (query.type) {
-    conds.push('m.type = ?');
-    params.push(query.type);
-  }
-  if (shelf) {
-    conds.push(`(${shelf.where})`);
-    params.push(...shelf.params);
-  }
+  const key = rankKey(snap, query.surprise, query.seed);
 
   const streamKey = `${snap.id}|${query.type ?? ''}|${query.surprise}|${query.seed % 2147483647}|${query.shelf ?? ''}`;
   // A first page always starts a new stream, so media added since (a scan, an upload) shows up
@@ -500,29 +547,10 @@ export function discoverFeed(input: z.input<typeof discoverQuerySchema>): MediaL
   // no ranked query of its own.
   const chunk = discoverTuning.lookahead + query.limit + 1;
   const fetchChunk = (st: FeedStream) => {
-    const chunkConds = [...conds];
-    const chunkParams = [...params];
-    if (st.after) {
-      chunkConds.push(`(${rank.key}, m.id) < (?, ?)`);
-      chunkParams.push(st.after.key, st.after.id);
-    }
-    // Ranked on narrow rows; full rows are fetched for the served page only. Every row is ranked,
-    // so a plain table scan is the right plan. Left to itself, SQLite walked a phash band index
-    // instead and fetched each row out of rowid order: 63ms against 22ms on a 34k-item library.
-    const rows = sqlite
-      .query(
-        `SELECT m.id AS id, ${rank.key} AS sort_key, m.path AS path, m.perceptual_hash AS hash,
-                CASE WHEN COALESCE(s.raw, 0) > 0 THEN s.reason END AS reason,
-                CASE WHEN COALESCE(s.raw, 0) > 0 THEN s.related END AS related
-         FROM media m NOT INDEXED
-         ${rank.joins}
-         WHERE ${chunkConds.join(' AND ')}
-         ORDER BY sort_key DESC, m.id DESC
-         LIMIT ?`,
-      )
-      .all(...chunkParams, chunk) as RankedRow[];
-    if (rows.length < chunk) st.exhausted = true;
-    if (rows.length) st.after = { key: rows[rows.length - 1].sort_key, id: rows[rows.length - 1].id };
+    st.pool ??= candidates(snap, query.type, shelf);
+    const { rows, last, exhausted } = rankedRows(snap, st.pool, key, chunk, st.after);
+    st.exhausted = exhausted;
+    st.after = last ?? st.after;
     const fresh = rows.filter((r) => !st.reasons.has(r.id));
     for (const r of fresh) st.reasons.set(r.id, { tag: r.reason, related: r.related });
     st.diversifier.push(
@@ -547,19 +575,9 @@ export function discoverFeed(input: z.input<typeof discoverQuerySchema>): MediaL
     stream.served.push(next.id);
   }
 
-  const items = mediaInOrder(stream.served.slice(offset, offset + query.limit), stream.reasons);
-  // Only the first page pays for the count; the client keeps the total from page one, the same
-  // as /api/media.
-  // Joins only when a condition needs them: the plain count is an index-only scan.
-  const total = cursor
-    ? null
-    : (
-        sqlite
-          .query(
-            `SELECT COUNT(*) AS c FROM media m ${shelf || snap.blocked ? rank.joins : ''} WHERE ${conds.join(' AND ')}`,
-          )
-          .get(...params) as { c: number }
-      ).c;
+  const items = withReasons(stream.served.slice(offset, offset + query.limit), stream.reasons);
+  // The client keeps the total from page one, the same as /api/media.
+  const total = cursor ? null : (stream.pool?.length ?? 0);
   const nextCursor = stream.served.length > offset + query.limit ? encodeCursor([offset + query.limit, snap.id]) : null;
   return { items, nextCursor, total };
 }
@@ -601,30 +619,13 @@ export function discoverShelves(input: z.input<typeof shelvesQuerySchema>): Disc
   // Before building: it is what moves "last visit" on to the visit before this one.
   if (query.visit === '1') recordVisit();
   const snap = currentSnapshot();
-  const rank = ranking(snap, query.surprise, query.seed);
+  const key = rankKey(snap, query.surprise, query.seed);
   // Each item fills one slot on the page: a picture under "because you like rain" isn't repeated
   // under "new since your last visit".
   const used = new Set<number>();
   const shelves = [];
   for (const def of shelfDefs(topTasteTags(snap))) {
-    const conds = [rank.unblocked, `(${def.where})`];
-    const params = [...def.params];
-    if (query.type) {
-      conds.push('m.type = ?');
-      params.push(query.type);
-    }
-    const rows = sqlite
-      .query(
-        `SELECT m.id AS id, ${rank.key} AS sort_key, m.path AS path, m.perceptual_hash AS hash,
-                CASE WHEN COALESCE(s.raw, 0) > 0 THEN s.reason END AS reason,
-                CASE WHEN COALESCE(s.raw, 0) > 0 THEN s.related END AS related
-         FROM media m
-         ${rank.joins}
-         WHERE ${conds.join(' AND ')}
-         ORDER BY sort_key DESC, m.id DESC
-         LIMIT ?`,
-      )
-      .all(...params, SHELF_CANDIDATES + used.size) as RankedRow[];
+    const { rows } = rankedRows(snap, candidates(snap, query.type, def), key, SHELF_CANDIDATES + used.size);
     const fresh = rows.filter((r) => !used.has(r.id));
     const order = diversify(
       fresh.map((r) => ({ id: r.id, folder: folderOf(r.path), reason: r.reason, hash: r.hash })),
@@ -645,7 +646,7 @@ export function discoverShelves(input: z.input<typeof shelvesQuerySchema>): Disc
       title: def.title,
       subtitle: def.subtitle,
       ...(def.tag ? { tag: def.tag } : {}),
-      items: mediaInOrder(order, reasons),
+      items: withReasons(order, reasons),
     });
   }
   return { shelves };
@@ -778,23 +779,16 @@ export function rankSharedTags(sourceId: number, tags: { tagId: number; idf: num
   const distinctive = discoverTuning.likeShortcut ? tags.filter((t) => t.idf >= Math.log(discoverTuning.likeDistinctive)) : [];
   const common = tags.filter((t) => !distinctive.includes(t));
   const list = (n: number) => Array.from({ length: n }, () => '?').join(',');
-  const walk = (walked: typeof tags, take: number) =>
-    sqlite
-      .query(
-        `WITH shared(tag_id, idf) AS (VALUES ${walked.map(() => '(?, ?)').join(', ')})
-         SELECT o.media_id AS id, SUM(sh.idf) AS score
-         FROM shared sh JOIN media_tags o ON o.tag_id = sh.tag_id
-         WHERE o.media_id <> ?
-           AND NOT EXISTS (SELECT 1 FROM media_feedback f WHERE f.media_id = o.media_id AND f.kind = 'hidden')
-         GROUP BY o.media_id
-         HAVING NOT EXISTS (
-           SELECT 1 FROM tag_preferences p JOIN tags t ON t.name = p.tag JOIN media_tags x ON x.tag_id = t.id
-           WHERE p.mode = 'mute' AND x.media_id = o.media_id
-         )
-         ORDER BY score DESC, o.media_id DESC
-         LIMIT ?`,
-      )
-      .all(...walked.flatMap((t) => [t.tagId, t.idf]), sourceId, take) as { id: number; score: number }[];
+  const excluded = new Set([sourceId, ...blockedMedia()]);
+  const everything = idSet(allMedia);
+  const walk = (walked: typeof tags, take: number) => {
+    const scores = new Map<number, number>();
+    for (const { tagId, idf } of walked) {
+      for (const id of taggedWith(tagId).ids) scores.set(id, (scores.get(id) ?? 0) + idf);
+    }
+    const ids = Int32Array.from(scores.keys()).filter((id) => !excluded.has(id) && everything.has(id));
+    return topByKey(ids, (id) => scores.get(id)!, 'desc', take).map(({ id, key }) => ({ id, score: key }));
+  };
 
   if (distinctive.length) {
     const leaders = walk(distinctive, limit * discoverTuning.likeRerank);
@@ -828,17 +822,7 @@ export function visualNeighbours(sourceId: number, limit: number): number[] | nu
   if (!semanticSearchEnabled() || discoverTuning.likeVisualWeight <= 0) return null;
   const vec = mediaEmbedding(sourceId);
   if (!vec) return null;
-  const excluded = new Set(
-    (
-      sqlite
-        .query(
-          `SELECT media_id AS id FROM media_feedback WHERE kind = 'hidden'
-           UNION SELECT x.media_id FROM tag_preferences p JOIN tags t ON t.name = p.tag
-             JOIN media_tags x ON x.tag_id = t.id WHERE p.mode = 'mute'`,
-        )
-        .all() as { id: number }[]
-    ).map((r) => r.id),
-  );
+  const excluded = new Set(blockedMedia());
   excluded.add(sourceId);
   return topAfter(scoreAll(vec), limit, undefined, excluded).map((r) => r.id);
 }
@@ -862,7 +846,7 @@ export function fuseRankings(lists: { ids: number[]; weight: number }[], limit: 
  * out the same as in the feed.
  */
 export function moreLikeThis(id: number, limit = MORE_LIKE_LIMIT): DiscoverLikeResponse {
-  const [source] = mediaInOrder([id], new Map());
+  const [source] = withReasons([id], new Map());
   if (!source) throw notFound('Media');
   const total = (sqlite.query(`SELECT COUNT(*) AS c FROM media`).get() as { c: number }).c;
   const shared = sqlite
@@ -901,7 +885,7 @@ export function moreLikeThis(id: number, limit = MORE_LIKE_LIMIT): DiscoverLikeR
   const reasons = new Map(
     ids.map((mid) => [mid, { tag: rarest.find((t) => tagsOf.get(mid)?.has(t.tagId))?.name ?? null, related: null }]),
   );
-  return { source, items: mediaInOrder(ids, reasons), ranking: visual?.length ? 'visual' : 'tags' };
+  return { source, items: withReasons(ids, reasons), ranking: visual?.length ? 'visual' : 'tags' };
 }
 
 discoverRouter.get(

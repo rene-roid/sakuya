@@ -13,6 +13,12 @@ git ls-files package.json bun.lock tsconfig.base.json packages apps/server apps/
   tar -cf - -T - | tar -xf - -C "$out"
 cp -r apps/web/dist "$out/apps/web/dist"
 cp "$(bun -e 'console.log(process.execPath)')" "$out/bin/"
+# Optional: without it, search by description scores in JavaScript.
+if bash apps/server/native/build.sh; then
+  cp -r apps/server/native/build "$out/apps/server/native/build"
+else
+  echo "warning: no C compiler, building without native vector search" >&2
+fi
 
 cd "$out"
 # Hoisted: real folders instead of symlinks into node_modules/.bun, which an installer can't carry.

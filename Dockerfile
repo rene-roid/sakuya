@@ -34,10 +34,17 @@ RUN bun install --frozen-lockfile --production --filter @sakuya/server \
      done \
   && rm -rf node_modules/.bun/@img+sharp*linuxmusl* /root/.bun/install/cache
 
+# The same base as the server, so what it builds runs there.
+FROM oven/bun:1 AS native
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev
+COPY apps/server/native /native
+RUN /native/build.sh
+
 FROM oven/bun:1 AS server
 WORKDIR /app
 COPY --from=server-deps /app /app
 COPY apps/server apps/server
+COPY --from=native /native/build apps/server/native/build
 COPY packages/shared packages/shared
 WORKDIR /app/apps/server
 ENV NODE_ENV=production

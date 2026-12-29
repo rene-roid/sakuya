@@ -103,6 +103,9 @@ it, and Settings > System can move an existing library there).
 Prefer scripts? `./setup.sh` installs Bun for you if it's missing, `./run.sh` starts dev, and
 `./update.sh` pulls + reinstalls. `.bat` equivalents exist for Windows.
 
+Optional, with a C compiler installed: `bun run build:native` makes search by description score about five
+times faster. Docker and the desktop app include it.
+
 ### Desktop app
 
 Each release attaches a Linux AppImage and a Windows installer (`.exe`) to its GitHub page. Both

@@ -17,6 +17,10 @@ sqlite.exec('PRAGMA synchronous = NORMAL;');
 // A scan or tag job writing on the same connection can briefly hold the write lock; wait for it
 // rather than failing a request with SQLITE_BUSY.
 sqlite.exec('PRAGMA busy_timeout = 5000;');
+// The default cache is 2 MB, so a page of results kept re-reading a database of tens of MB from the
+// OS. Both are ceilings: neither takes memory until that much of the file has been read.
+sqlite.exec('PRAGMA cache_size = -65536;');
+sqlite.exec('PRAGMA mmap_size = 268435456;');
 
 /**
  * What free-text search sees of a media row's location: the path from the library folder's own name
@@ -33,6 +37,15 @@ export function searchPathSql(row: string): string {
      ORDER BY length(f.path) LIMIT 1),
     ${row}.path) || ' ' || ${row}.filename END)`;
 }
+
+/**
+ * Every search is a prefix search. Without the `prefix` tables a short one merges the match lists of all
+ * the words it could start: "motif" took 13 ms on 40k items, and 1 ms with them.
+ */
+const MEDIA_FTS = `fts5(path, tags, prefix = '1 2 3 4 5')`;
+
+/** Media with any engagement, in the words of the partial index that lists it. */
+export const ENGAGED = 'liked = 1 OR view_count > 0 OR watched_seconds > 0 OR dwell_seconds > 0';
 
 const isFreshDb = !sqlite.query(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'libraries'`).get();
 
@@ -136,6 +149,11 @@ CREATE INDEX IF NOT EXISTS media_type_created_idx ON media(type, created_at);
 CREATE INDEX IF NOT EXISTS media_library_type_idx ON media(library_id, type, created_at);
 CREATE INDEX IF NOT EXISTS media_hash_idx ON media(content_hash);
 CREATE INDEX IF NOT EXISTS media_liked_idx ON media(liked);
+-- The name and size sorts, whole and per library: without them each page sorted every row.
+CREATE INDEX IF NOT EXISTS media_name_idx ON media(lower(filename));
+CREATE INDEX IF NOT EXISTS media_size_idx ON media(size_bytes);
+CREATE INDEX IF NOT EXISTS media_library_name_idx ON media(library_id, lower(filename));
+CREATE INDEX IF NOT EXISTS media_library_size_idx ON media(library_id, size_bytes);
 CREATE TABLE IF NOT EXISTS tags (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -326,7 +344,7 @@ CREATE TABLE IF NOT EXISTS media_feedback (
 --
 -- rowid is media.id, which is what lets the triggers below address a row directly and what the
 -- search subquery selects. The path column holds searchPathSql(), so searching a folder name works.
-CREATE VIRTUAL TABLE IF NOT EXISTS media_fts USING fts5(path, tags);
+CREATE VIRTUAL TABLE IF NOT EXISTS media_fts USING ${MEDIA_FTS};
 
 -- Triggers rather than application writes: media rows are inserted and renamed from several
 -- places (scanner, uploads, downloader, bulk rename), and an index that only some of those
@@ -405,6 +423,10 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 51, sql: 'ALTER TABLE media ADD COLUMN file_id TEXT' },
   // Where a restore is putting the file, so one cut short by a killed server can be finished.
   { version: 52, sql: 'ALTER TABLE trash ADD COLUMN restoring_to TEXT' },
+  // The search index without prefix tables; emptied here, rebuilt with them below.
+  { version: 53, sql: `DROP TABLE media_fts; CREATE VIRTUAL TABLE media_fts USING ${MEDIA_FTS}` },
+  // The band indexes that held only the band; created again below with what "similar" reads.
+  { version: 54, sql: BANDS.map((i) => `DROP INDEX IF EXISTS media_phash_b${i}_idx;`).join(' ') },
 ];
 const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 const ADD_COLUMN = /^ALTER TABLE (\w+) ADD COLUMN (\w+)/i;
@@ -454,10 +476,20 @@ if (unbanded.length > 0) {
 // add these columns — on an existing database that block would reference columns that don't exist
 // yet. Creating them after the backfill is also cheaper than maintaining them during it.
 // IF NOT EXISTS keeps this idempotent across both fresh and migrated databases.
-sqlite.exec(BANDS.map((i) => `CREATE INDEX IF NOT EXISTS media_phash_b${i}_idx ON media(phash_b${i});`).join('\n'));
+// The hash and type come along so that comparing a band's thousand-odd candidates reads no media rows.
+sqlite.exec(
+  BANDS.map(
+    (i) => `CREATE INDEX IF NOT EXISTS media_phash_b${i}_idx ON media(phash_b${i}, perceptual_hash, type);`,
+  ).join('\n'),
+);
 // Continue Watching: without it the dashboard walked everything ever viewed to find 12 unfinished items.
 sqlite.exec(
   'CREATE INDEX IF NOT EXISTS media_in_progress_idx ON media(last_viewed_at) WHERE view_progress > 0.01 AND view_progress < 0.98',
+);
+// What Discover asks after every like: which items were ever opened or liked, a small part of a library.
+sqlite.exec(`CREATE INDEX IF NOT EXISTS media_engaged_idx ON media(id) WHERE ${ENGAGED}`);
+sqlite.exec(
+  'CREATE INDEX IF NOT EXISTS media_viewed_undated_idx ON media(id) WHERE last_viewed_at IS NULL AND view_count > 0',
 );
 // After the migrations for the same reason: display_name is added by one.
 sqlite.exec('CREATE UNIQUE INDEX IF NOT EXISTS tags_display_name_idx ON tags(display_name COLLATE NOCASE)');
@@ -479,6 +511,8 @@ if (pendingIndex > 0) {
                         ''
                       )
                FROM media m WHERE m.id NOT IN (SELECT rowid FROM media_fts)`);
+  // One merged index instead of the pieces a bulk insert leaves, which every search would walk.
+  sqlite.exec(`INSERT INTO media_fts(media_fts) VALUES ('optimize')`);
   console.log(`[sakuya] built search index for ${pendingIndex} media rows`);
 }
 

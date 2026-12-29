@@ -12,6 +12,7 @@
     "dev:web": "bun run --cwd apps/web dev",
     "start": "bun run --cwd apps/server start",
     "build": "bun run --cwd apps/web build",
+    "build:native": "bash apps/server/native/build.sh",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

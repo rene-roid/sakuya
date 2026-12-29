@@ -1,4 +1,3 @@
-import type { SQLQueryBindings } from 'bun:sqlite';
 import type { Media } from '@sakuya/shared';
 import { sqlite } from '../db';
 
@@ -11,10 +10,14 @@ export const MEDIA_SELECT = `
          (SELECT COUNT(*) FROM media_tags mt WHERE mt.media_id = m.id) AS tag_count
   FROM media m LEFT JOIN libraries l ON l.id = m.library_id`;
 
-/** How many media rows match `conds` (aliased `m`). Paginated lists compute it for the first page only. */
-export function countMedia(conds: string[], params: SQLQueryBindings[]): number {
-  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
-  return (sqlite.query(`SELECT COUNT(*) AS c FROM media m ${where}`).get(...params) as { c: number }).c;
+/** The media in `ids`, in that order, skipping any that are gone. */
+export function mediaInOrder(ids: number[]): MediaSqlRow[] {
+  if (!ids.length) return [];
+  const rows = sqlite
+    .query(`${MEDIA_SELECT} WHERE m.id IN (${ids.map(() => '?').join(',')})`)
+    .all(...ids) as MediaSqlRow[];
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return ids.map((id) => byId.get(id)).filter((r) => r !== undefined);
 }
 
 /** A raw sqlite media row: snake_case columns plus the joined ones some queries add. */
