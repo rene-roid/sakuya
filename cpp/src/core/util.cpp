@@ -12,6 +12,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <xlocale.h>
 #endif
 
 namespace sakuya {
@@ -107,7 +109,15 @@ std::optional<double> parseNumber(std::string_view raw) {
   if (*from == '+') from++;
   if (from == end || !((*from >= '0' && *from <= '9') || *from == '.' || (*from == '-' && s.size() > 1))) return std::nullopt;
   double value = 0;
+#ifdef __APPLE__
+  // Its library has no from_chars for these. Without a locale strtod reads the same, and hexadecimal too.
+  if (s.find_first_of("xX") != std::string::npos) return std::nullopt;
+  char* ptr = nullptr;
+  value = strtod_l(from, &ptr, nullptr);
+  const std::errc ec = ptr == from ? std::errc::invalid_argument : std::errc();
+#else
   const auto [ptr, ec] = std::from_chars(from, end, value);
+#endif
   if (ptr != end || ec == std::errc::invalid_argument || std::isnan(value)) return std::nullopt;
   return value;
 }

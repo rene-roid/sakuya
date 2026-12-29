@@ -5,6 +5,9 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../package.json" SAKUYA_PACKAGE_JSON)
 string(JSON SAKUYA_VERSION GET "${SAKUYA_PACKAGE_JSON}" version)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../package.json")
 
+# Otherwise it only runs on the version of macOS it was built on.
+set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0 CACHE STRING "Oldest macOS it runs on")
+
 project(sakuya VERSION ${SAKUYA_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)

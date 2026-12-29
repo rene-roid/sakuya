@@ -290,7 +290,7 @@ std::shared_ptr<Child> Child::spawn(const std::string& program, const std::vecto
   }
   std::vector<char*> argv{const_cast<char*>(program.c_str())};
   std::string start = *file;
-#if defined(__GLIBC__) && !__GLIBC_PREREQ(2, 29)
+#if defined(__GLIBC__) && __GLIBC__ == 2 && __GLIBC_MINOR__ < 29
   // Too old to start a program in another folder. The shell can, and then becomes the program.
   static constexpr const char* CD[] = {"sh", "-c", "cd \"$0\" && exec \"$@\""};
   if (!options.cwd.empty()) {
