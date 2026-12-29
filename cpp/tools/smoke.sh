@@ -16,7 +16,8 @@ cp "$icon" "$work/media/picture.png"
 echo "{\"server\":{\"dataDir\":\"$(native "$work/data")\",\"port\":38999,\"host\":\"127.0.0.1\"}}" > "$work/sakuya.config.json"
 
 SAKUYA_CONFIG=$(native "$work/sakuya.config.json") "$server" & pid=$!
-trap 'kill $pid 2>/dev/null; wait $pid 2>/dev/null; rm -rf "$work" || true' EXIT
+# On Windows it ends with the signal's code, which would become ours.
+trap 'kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; rm -rf "$work" || true' EXIT
 get() { curl --fail --silent --show-error --max-time 10 "$base$1"; }
 post() { curl --fail --silent --show-error --max-time 10 -H 'content-type: application/json' -d "$2" "$base$1"; }
 until_ok() { # what, command

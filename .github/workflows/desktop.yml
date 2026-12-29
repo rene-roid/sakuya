@@ -41,6 +41,7 @@ jobs:
   build:
     needs: web
     strategy:
+      fail-fast: false
       matrix:
         include:
           # manylinux has a new compiler and an old glibc, 2.28, so the result runs on Debian 10 and later.
@@ -112,6 +113,7 @@ jobs:
   desktop:
     needs: build
     strategy:
+      fail-fast: false
       matrix:
         include:
           - platform: linux-x64
