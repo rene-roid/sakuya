@@ -54,8 +54,6 @@ jobs:
           - platform: win32-x64
             os: ubuntu-latest
             container: debian:trixie
-          - platform: darwin-arm64
-            os: macos-15
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     steps:
@@ -64,7 +62,6 @@ jobs:
           case ${{ matrix.platform }} in
             linux-*) pipx install ninja ;;
             win32-x64) apt-get update && apt-get install -y --no-install-recommends g++-mingw-w64-ucrt64 g++ cmake ninja-build ca-certificates curl xz-utils ;;
-            darwin-arm64) brew install ninja ;;
           esac
       - uses: actions/checkout@v4
         with:
@@ -85,13 +82,32 @@ jobs:
             cpp/dist/*.zip
           if-no-files-found: error
       # As an archive: an artifact does not keep which files are programs.
-      - if: matrix.platform != 'darwin-arm64'
-        run: tar -C desktop/stage -czf stage.tar.gz ${{ matrix.platform }}
-      - if: matrix.platform != 'darwin-arm64'
-        uses: actions/upload-artifact@v4
+      - run: tar -C desktop/stage -czf stage.tar.gz ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
         with:
           name: stage-${{ matrix.platform }}
           path: stage.tar.gz
+
+  # On its own, so that the desktop packages don't wait for a Mac to come free.
+  mac:
+    needs: web
+    runs-on: macos-15
+    steps:
+      - run: brew install ninja
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: apps/web/dist
+      - run: cpp/package.sh darwin-arm64
+      - run: cpp/tools/smoke.sh cpp/dist/Sakuya-server-*-darwin-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-darwin-arm64
+          path: cpp/dist/*.tar.gz
+          if-no-files-found: error
 
   desktop:
     needs: build
