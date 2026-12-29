@@ -44,6 +44,17 @@ TEST("an old database gets the columns it lacks, filled in") {
   CHECK(sqlOne("PRAGMA user_version") > 50);
 }
 
+TEST("a library from before 2.0 is kept as it was, once") {
+  const std::string copy = joinPath(dataDir(), "backups", "before-2.0.db");
+  Db old(copy, true);
+  CHECK_EQ(old.count("SELECT COUNT(*) FROM media_tags"), 2);
+  CHECK_EQ(old.count("SELECT COUNT(*) FROM pragma_table_info('media') WHERE name = 'transcoded_at'"), 0);
+  removeFile(copy);
+  Locked lock;
+  openDatabase(joinPath(dataDir(), "tbge.db"));
+  CHECK(!exists(copy));
+}
+
 TEST("the indexes are today's") {
   const Json indexes = namesOf("index");
   for (int i = 0; i < 8; i++) CHECK(has(indexes, "media_phash_b" + std::to_string(i) + "_idx"));

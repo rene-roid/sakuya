@@ -108,6 +108,33 @@ void migrate(Db& d, bool fresh) {
   d.exec("PRAGMA user_version = " + std::to_string(latest));
 }
 
+/** Marks a database that 2.0 or later has opened: "SAK2". The versions before it left this at 0. */
+constexpr i64 APPLICATION_ID = 0x53414b32;
+
+/**
+ * 2.0 is another program than the one that wrote a 1.x library, so it leaves a copy of that as it was, once.
+ * Not named like a backup: those are deleted after a while.
+ */
+void keepOldLibrary(Db& d, const std::string& path, bool fresh) {
+  if (d.count("PRAGMA application_id") == APPLICATION_ID) return;
+  if (!fresh) {
+    const std::string file = joinPath(dirname(path), "backups", "before-2.0.db"), part = file + ".part";
+    try {
+      makeDirs(dirname(file));
+      removeFile(part);
+      d.run("VACUUM INTO ?", part);
+      syncToDisk(part);
+      renameFile(part, file);
+      logInfo("[sakuya] kept a copy of the library from before 2.0 in " + file);
+    } catch (const std::exception& err) {
+      removeAll(part);
+      throw std::runtime_error("Sakuya 2.0 saves a copy of your library before it opens it, and that failed: " + std::string(err.what()) +
+                               ". Free some space and start it again; nothing was changed.");
+    }
+  }
+  d.exec("PRAGMA application_id = " + std::to_string(APPLICATION_ID));
+}
+
 /** For rows hashed before the band columns existed. Finds nothing once every row has them. */
 void fillBands(Db& d) {
   std::vector<std::pair<i64, std::string>> rows;
@@ -171,6 +198,7 @@ void openDatabase(const std::string& path) {
          // The default cache is 2 MB. Both are ceilings: neither takes memory until that much has been read.
          "PRAGMA cache_size = -65536; PRAGMA mmap_size = 268435456;");
   const bool fresh = !d.getInt("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'libraries'");
+  keepOldLibrary(d, path, fresh);
   convertMediaTags(d);
   d.exec(TABLES_SQL);
   d.exec(replaceAll(replaceAll(SEARCH_SQL, "@@FTS@@", MEDIA_FTS), "@@PATH@@", searchPathSql("NEW")));

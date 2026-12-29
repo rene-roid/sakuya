@@ -266,7 +266,10 @@ const std::string& rootDir() {
       if (dirname(dir) == dir) break;
     }
     // A portable copy keeps its settings beside the program. An installed one can't write there.
-    return writableDir(here) ? here : userConfigDir();
+    if (writableDir(here)) return here;
+    // The desktop app's, so that the server of the same package asks for the same password.
+    const std::string shared = joinPath(homeDir(), ".sakuya");
+    return exists(joinPath(shared, FILE_NAME)) ? shared : userConfigDir();
   }();
   return root;
 }
