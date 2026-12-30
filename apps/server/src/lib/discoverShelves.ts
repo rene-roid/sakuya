@@ -22,20 +22,19 @@ export const shelfTuning = {
 const VISIT_GAP_MS = 30 * 60_000;
 
 /**
- * A shelf is a filter over the Discover feed: `where` is a condition on the feed query's `m`
- * (media) and `s` (snapshot scores) rows. The shelf row and its "See all" page are the same feed
- * with this condition added, so they rank and exclude identically.
+ * A shelf is a filter over the Discover feed. The shelf row and its "See all" page are the same feed
+ * with this filter added, so they rank and exclude identically.
  */
 export interface ShelfDef {
   id: string;
   title: string;
   subtitle: string;
   tag?: string;
-  where: string;
-  params: SQLQueryBindings[];
+  /** A tag's items, a WHERE on media, or what the profile credits to a neighbour of a taste tag. */
+  from: { tagId: number } | { where: string; params: SQLQueryBindings[] } | 'related';
+  /** Leaves out anything liked or opened. */
+  unseen: boolean;
 }
-
-const UNSEEN = 'm.view_count = 0 AND m.liked = 0';
 
 function tagShelf(name: string): ShelfDef | null {
   const tag = sqlite.query(`SELECT id, category, display_name AS displayName FROM tags WHERE name = ?`).get(name) as {
@@ -49,8 +48,8 @@ function tagShelf(name: string): ShelfDef | null {
     title: `Because you like ${tagLabelText({ name, ...tag })}`,
     subtitle: 'not opened yet',
     tag: name,
-    where: `m.id IN (SELECT media_id FROM media_tags WHERE tag_id = ?) AND ${UNSEEN}`,
-    params: [tag.id],
+    from: { tagId: tag.id },
+    unseen: true,
   };
 }
 
@@ -61,8 +60,8 @@ function newShelf(): ShelfDef | null {
     id: 'new',
     title: 'New since your last visit',
     subtitle: 'added since you last opened Discover',
-    where: 'm.created_at > ?',
-    params: [since],
+    from: { where: 'created_at > ?', params: [since] },
+    unseen: false,
   };
 }
 
@@ -72,8 +71,11 @@ function rediscoverShelf(now: number): ShelfDef {
     title: 'Rediscover',
     subtitle: 'liked a while ago, not opened since',
     // A like from before liked_at existed is old by definition.
-    where: 'm.liked = 1 AND COALESCE(m.liked_at, 0) < ? AND COALESCE(m.last_viewed_at, 0) < ?',
-    params: [now - shelfTuning.rediscoverLikedDays * DAY, now - shelfTuning.rediscoverUnopenedDays * DAY],
+    from: {
+      where: 'liked = 1 AND COALESCE(liked_at, 0) < ? AND COALESCE(last_viewed_at, 0) < ?',
+      params: [now - shelfTuning.rediscoverLikedDays * DAY, now - shelfTuning.rediscoverUnopenedDays * DAY],
+    },
+    unseen: false,
   };
 }
 
@@ -81,8 +83,8 @@ const offBeatShelf: ShelfDef = {
   id: 'offbeat',
   title: 'Off the beaten path',
   subtitle: 'close to your taste, not in it',
-  where: `s.raw > 0 AND s.related = 1 AND ${UNSEEN}`,
-  params: [],
+  from: 'related',
+  unseen: true,
 };
 
 /** Every shelf, in page order. `tagNames` are the strongest taste tags, strongest first. */

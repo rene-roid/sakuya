@@ -10,6 +10,7 @@ import { wrap, intParam, readFormData, sendPrivate } from '../lib/http';
 import { enqueueScanJob } from '../services/scanner';
 import { removeMediaRows } from '../services/mediaRemoval';
 import { isUnder } from '../lib/paths';
+import { cachedUntil } from '../lib/idSets';
 import { IMAGE_EXTS, UPLOADS_DIR } from '../lib/config';
 import { LIBRARY_TYPES, type LibraryWithStats } from '@sakuya/shared';
 
@@ -20,7 +21,9 @@ export function libraryWithStats({
   autoScanInterval: _legacy,
   ...row
 }: typeof schema.libraries.$inferSelect): LibraryWithStats {
-  const count = sqlite.query('SELECT COUNT(*) AS c FROM media WHERE library_id = ?').get(row.id) as { c: number };
+  const itemCount = cachedUntil(`library ${row.id}`, ['ids', 'attrs'], () => {
+    return (sqlite.query('SELECT COUNT(*) AS c FROM media WHERE library_id = ?').get(row.id) as { c: number }).c;
+  });
   const thumb =
     row.thumbnailMediaId ??
     ((sqlite
@@ -29,7 +32,7 @@ export function libraryWithStats({
   const libFolders = db.select().from(schema.folders).where(eq(schema.folders.libraryId, row.id)).all();
   return {
     ...row,
-    itemCount: count.c,
+    itemCount,
     // Cover precedence: custom uploaded image wins; otherwise a media thumbnail.
     thumbMediaId: row.customImagePath ? null : thumb,
     folders: libFolders,

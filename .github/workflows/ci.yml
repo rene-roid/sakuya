@@ -35,3 +35,26 @@ jobs:
       # The web build is the only check that exercises Vite and the release-notes
       # glob, so a broken import here would otherwise only surface on deploy.
       - run: bun run build
+
+  cpp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build ccache ffmpeg
+
+      # The libraries CMake downloads and compiles, and every object that did not change since the last run.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ github.run_id }}
+          restore-keys: ccache-
+
+      - name: Build
+        run: |
+          cmake -S cpp -B cpp/build -G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ninja -C cpp/build sakuya sakuya_desktop sakuya_tests
+        env:
+          CCACHE_MAXSIZE: 1G
+
+      - run: cpp/build/sakuya_tests

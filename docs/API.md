@@ -1,6 +1,6 @@
 # Sakuya API Reference
 
-The server is an Express app (`apps/server/src/index.ts`). All endpoints are mounted under
+The server is in `cpp/`, with one file per part of the API in `cpp/src/routes`. All endpoints are mounted under
 `/api` on a single port (default `3777`, set as `server.port` in `sakuya.config.json`). With `auth.enabled` off there is no authentication layer and the
 API is meant for local/trusted-network use only; with it on, every route below except `/api/auth/*`
 and `/api/health` needs the session cookie from `POST /api/auth/login`. Either way, a write that a
@@ -8,7 +8,7 @@ browser marks as coming from another website (`Sec-Fetch-Site: cross-site`) is r
 from another port or subdomain (`same-site`), or over plain http on a network address, where browsers send only an
 `Origin`, needs a JSON body or an `X-Sakuya` header. Clients that send no `Origin`, such as curl, are not affected.
 
-Request bodies are validated with [Zod](https://zod.dev); invalid input returns `400` with
+Request bodies are validated; invalid input returns `400` with
 `{ error, issues }`. Unhandled errors return `500` with `{ error }`. All routes return JSON
 unless noted otherwise (file streams, cover images, SSE streams).
 
@@ -406,7 +406,7 @@ All settings key/value pairs. Response: `Settings`.
 
 ### `PATCH /api/settings`
 Update one or more settings. Body: `Record<string, string>` — keys must be one of the keys in
-`DEFAULTS` in `apps/server/src/lib/settings.ts` other than `tagger_model` (for example
+`SETTING_DEFAULTS` in `cpp/src/app/settings.cpp` other than `tagger_model` (for example
 `ai_tagging_enabled`, `confidence_threshold` and `confidence_threshold_character` (percent, general
 and character tags), `discover_enabled`, `backup_keep`, `character_detection_enabled`,
 `semantic_search_enabled`, `ui_style`); an unknown key or a value the setting does not accept

@@ -5,6 +5,7 @@ import { sqlite } from '../db';
 import { CLIP_MODEL_ID } from '../lib/config';
 import { semanticSearchEnabled } from '../lib/settings';
 import { float16Table, packFloat16, unpackFloat16 } from '../lib/vectors';
+import { scoreNative } from '../lib/nativeVectors';
 import { thumbPathFor } from './thumbnailer';
 import { eachWithProgress, type JobHandle } from './jobQueue';
 import { clipEncoder, clipModelBytes, clipModelsDownloading, clipModelsReady } from './semanticModels';
@@ -147,15 +148,26 @@ export interface Scored {
   score: number;
 }
 
+/** A set of media ids: a Set or an IdSet. */
+type Allowed = { readonly size: number; has(id: number): boolean };
+
 /** Cosines of the embedded media (or those in `allowed`) to a query, in index order. */
 export interface Scores {
   ids: Int32Array;
   scores: Float64Array;
 }
 
-export function scoreAll(query: Float32Array, allowed: Set<number> | null = null): Scores {
+export function scoreAll(query: Float32Array, allowed: Allowed | null = null): Scores {
   const { ids, halves, dims } = loadIndex();
   if (dims && query.length !== dims) throw new Error(`query has ${query.length} dims, index ${dims}`);
+  if (scoreNative && ids.length) {
+    const all = new Float64Array(ids.length);
+    scoreNative(halves, query, ids.length, dims, all);
+    if (!allowed) return { ids, scores: all };
+    const kept: number[] = [];
+    ids.forEach((id, i) => allowed.has(id) && kept.push(i));
+    return { ids: Int32Array.from(kept, (i) => ids[i]), scores: Float64Array.from(kept, (i) => all[i]) };
+  }
   const table = float16Table();
   const outIds = new Int32Array(allowed ? Math.min(allowed.size, ids.length) : ids.length);
   const scores = new Float64Array(outIds.length);
@@ -215,7 +227,7 @@ export function sortScores({ ids, scores }: Scores): Scored[] {
 }
 
 /** Every embedded media item (or only those in `allowed`) by cosine to `query`, best first. */
-export function rankByVector(query: Float32Array, allowed: Set<number> | null = null): Scored[] {
+export function rankByVector(query: Float32Array, allowed: Allowed | null = null): Scored[] {
   return sortScores(scoreAll(query, allowed));
 }
 
@@ -263,7 +275,7 @@ const rankingCache = new Map<string, Scores>();
 const RANKING_CACHE_SIZE = 4;
 
 /**
- * Score media matching `where` (the grid's other filters, as SQL over `media m`) by how well they
+ * Score the media the grid's other filters leave (all of it when `matches` gives null) by how well they
  * fit `text`. Nothing is scored when the feature is off, the model is missing or nothing is
  * embedded yet; `info` says which, so the page can offer the fix. Infinite scroll reads the same
  * search page after page, so later pages reuse the first one's scores. A first page never does: a like
@@ -271,7 +283,7 @@ const RANKING_CACHE_SIZE = 4;
  */
 export async function describeSearch(
   text: string,
-  where: { conds: string[]; params: SQLQueryBindings[] },
+  filter: { key: string; matches: () => Allowed | null },
   firstPage = true,
 ): Promise<DescribeResult> {
   const info = (status: SemanticSearchInfo['status']) =>
@@ -281,21 +293,12 @@ export async function describeSearch(
   const { key: indexVersion, ids } = loadIndex();
   if (!ids.length) return { info: info('empty'), ranking: EMPTY };
 
-  const key = JSON.stringify([text.trim().toLowerCase(), where.conds, where.params, indexVersion]);
+  const key = JSON.stringify([text.trim().toLowerCase(), filter.key, indexVersion]);
   let ranking = firstPage ? undefined : rankingCache.get(key);
   // Written again below either way, which also moves it to the end of the eviction order.
   rankingCache.delete(key);
   if (!ranking) {
-    const allowed = where.conds.length
-      ? new Set(
-          (
-            sqlite.query(`SELECT m.id FROM media m WHERE ${where.conds.join(' AND ')}`).all(...where.params) as {
-              id: number;
-            }[]
-          ).map((r) => r.id),
-        )
-      : null;
-    ranking = scoreAll(await embedDescription(text), allowed);
+    ranking = scoreAll(await embedDescription(text), filter.matches());
   }
   rankingCache.set(key, ranking);
   if (rankingCache.size > RANKING_CACHE_SIZE) rankingCache.delete(rankingCache.keys().next().value!);

@@ -6,37 +6,17 @@
   "author": "rene-roid",
   "homepage": "https://github.com/rene-roid/sakuya",
   "private": true,
-  "type": "module",
-  "main": "main.js",
   "scripts": {
-    "stage": "bash stage.sh",
-    "start": "electron .",
-    "dist": "electron-builder --publish never",
-    "test": "node --test 'test/*.test.js'"
-  },
-  "dependencies": {
-    "electron-updater": "^6.8.11"
+    "dist:linux": "electron-builder --linux --x64 --prepackaged stage/linux-x64 --publish never",
+    "dist:linux-arm64": "electron-builder --linux --arm64 --prepackaged stage/linux-arm64 --publish never",
+    "dist:win": "electron-builder --win --prepackaged stage/win32-x64 --publish never"
   },
   "devDependencies": {
-    "electron": "^45.2.3",
     "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "io.github.rene-roid.sakuya",
-    "files": [
-      "main.js",
-      "updates.js",
-      "preload.cjs"
-    ],
-    "extraResources": [
-      {
-        "from": "stage",
-        "to": ".",
-        "filter": [
-          "**/*"
-        ]
-      }
-    ],
+    "electronVersion": "45.2.3",
     "icon": "../apps/web/public/icon.png",
     "artifactName": "Sakuya-${version}-${os}-${arch}.${ext}",
     "publish": [
@@ -48,17 +28,31 @@
     ],
     "linux": {
       "target": "AppImage",
-      "category": "Graphics"
+      "category": "Graphics",
+      "executableName": "sakuya-desktop",
+      "desktop": {
+        "entry": {
+          "StartupWMClass": "sakuya"
+        },
+        "desktopActions": {
+          "browser": {
+            "Name": "Open in Browser",
+            "Exec": "AppRun --browser"
+          },
+          "server": {
+            "Name": "Start Only the Server",
+            "Exec": "AppRun --server"
+          }
+        }
+      }
     },
     "win": {
       "target": "nsis"
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "packElevateHelper": false
     }
-  },
-  "allowScripts": {
-    "electron@45.2.3": true
   }
 }

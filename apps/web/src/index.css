@@ -12,11 +12,27 @@
   /* Navbar height (measured at runtime) and the mobile dock's height, for sticky offsets. */
   --nav-h: 60px;
   --dock-h: 0px;
+  /* What the desktop app's window buttons take up in the top right corner (see WindowFrame). */
+  --frame-w: 0px;
+  --frame-h: 0px;
+}
+[data-window-frame] {
+  --frame-w: 140px;
+  --frame-h: 60px;
 }
 @media (max-width: 767px) {
   :root {
     --dock-h: calc(68px + env(safe-area-inset-bottom));
   }
+  [data-window-frame] {
+    --frame-h: 52px;
+  }
+}
+[data-window-frame] [data-window-drag] {
+  user-select: none;
+}
+[data-window-frame] [data-window-drag] :is(input, textarea) {
+  user-select: text;
 }
 
 @theme inline {

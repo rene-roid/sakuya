@@ -34,7 +34,11 @@ export function UpdatesPanel() {
           <>
             Sakuya {system?.version ?? '…'}
             {system && <> · {KIND_LABEL[system.installKind] ?? system.installKind}</>}
-            {system && !desktop && <div className="mt-0.5">{UPGRADE_STEP[system.installKind]}</div>}
+            {system && desktop === null && (
+              <div className="mt-0.5">
+                {desktopBridge() ? 'Install the new package over this one to update' : UPGRADE_STEP[system.installKind]}
+              </div>
+            )}
           </>
         }
       >

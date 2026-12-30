@@ -1,35 +1,26 @@
 # Setup Guide
 
-## Prerequisites
-
-- [Bun](https://bun.sh) — package manager and runtime for both install and dev.
-
 ## Getting started
 
-```bash
-bun install     # installs deps for all workspaces (apps/*, packages/*)
-bun dev         # starts server (:3777) and web (:5173) together
-```
-
-Or use the bundled scripts, which install Bun for you if it's missing:
+Download a build from the releases page, or from a checkout:
 
 ```bash
-./setup.sh   # or setup.bat on Windows
+./setup.sh   # or setup.bat on Windows: gets the published build of this version into bin/
 ./run.sh     # or run.bat
-./update.sh  # git pull + reinstall deps
+./update.sh  # git pull, then the build of the new version
 ```
 
-Open `http://localhost:5173`. The Vite dev server proxies `/api` to the backend.
-
-Useful variants: `bun dev:server`, `bun dev:web`, `bun typecheck`, `bun build`.
+Open `http://localhost:3777`. `./setup.sh --build` compiles it instead, which needs what
+[cpp/README.md](../cpp/README.md) lists.
 
 ## Workspace layout
 
 ```
-apps/server/   Bun + Express backend (routes/, services/, db/)
-apps/web/      React + Vite frontend (routes/, components/, hooks/, lib/)
-packages/shared/  Types/utils shared between server and web
-docker/        nginx config for the container build
+cpp/              The server and the desktop app
+apps/web/         React + Vite frontend (routes/, components/, hooks/, lib/)
+packages/shared/  Types and utilities of the frontend, and the config schema
+desktop/          Packaging of the desktop app
+docker/           nginx config for the container build
 ```
 
 ## Folders you shouldn't touch by hand
@@ -47,7 +38,7 @@ Anything under `apps/server/data/` is the one place that holds actual user state
 
 ## Configuration
 
-Everything is configured in one file, **`sakuya.config.json`** at the repository root. It is created
+Everything is configured in one file, **`sakuya.config.json`** next to the program, or at the root of a checkout. It is created
 with the defaults the first time Sakuya starts (or by `./setup.sh`), is gitignored, and is read by
 the server, the web dev server and the Docker containers alike. Every key is optional. Restart after
 editing it.
@@ -71,11 +62,11 @@ setting on hover.
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `server.port` | `3777` | API server port. The web dev server proxies `/api` to it, so changing it here is enough. |
-| `server.host` | `127.0.0.1` | Interface the API **and** the web dev server bind to. Loopback by default, so a fresh install isn't exposed to the network: the server serves your whole library and can open a file manager on the host. Set `0.0.0.0` to reach Sakuya from other machines — turn `auth` on first. |
-| `server.dataDir` | `null` | Where the DB, thumbnails, uploads and models live. `null` autodetects: `~/.sakuya` if it exists, else `apps/server/data`. A relative path is relative to the config file. Setting it disables the in-app move in Settings > System. |
+| `server.port` | `3777` | Port of the server, web interface included. The web dev server proxies `/api` to it, so changing it here is enough. |
+| `server.host` | `127.0.0.1` | Interface the server **and** the web dev server bind to. Loopback by default, so a fresh install isn't exposed to the network: the server serves your whole library and can open a file manager on the host. Set `0.0.0.0` to reach Sakuya from other machines — turn `auth` on first. |
+| `server.dataDir` | `null` | Where the DB, thumbnails, uploads and models live. `null` autodetects: `~/.sakuya` if it exists, else `data` next to the program (`apps/server/data` in a checkout). A relative path is relative to the config file. Setting it disables the in-app move in Settings > System. |
 | `server.https` | `false` | Marks the login cookie `Secure`. Only with HTTPS in front: a `Secure` cookie is silently dropped over plain HTTP, which is a supported LAN setup. |
-| `web.port` | `5173` | Port of the web interface (the Vite dev server). |
+| `web.port` | `5173` | Port of the web dev server. Not used otherwise. |
 | `auth.enabled` | `false` | Require a password. |
 | `auth.secret` | `""` | The password; required when `auth.enabled` is on. Changing it signs every session out. Settings > Security writes both `auth` keys back here after checking the current password. A hand edit of the `auth` section applies within a few seconds without a restart (every other key still needs one), so a forgotten password is reset by editing this file. |
 | `limits.cpus` | `null` | CPU budget in cores, fractions allowed. See [Resource limits](#resource-limits). |
@@ -125,12 +116,10 @@ many threads ffmpeg, onnxruntime and libvips each spawn under them. That matters
 cap: those libraries size their pools from the core count they can *see*, which inside a quota is
 still every core on the host, and they would then fight over the share they actually get. At
 `cpus: 2` this reproduces the constants the deployment was originally tuned with
-(`apps/server/src/limits.test.ts` pins it). With no budget, the old defaults apply. Peak memory is
+(`cpp/tests/config.cpp` pins it). With no budget, the old defaults apply. Peak memory is
 roughly concurrency × per-task peak, so a lower CPU budget also lowers the worst case for memory.
 
-**A hard ceiling, enforced by the kernel.** A process can't impose one on itself, so the launcher
-(`apps/server/src/launch.ts`, which `bun dev`, `bun run start`, `run.sh` and `run.bat` all use) puts it
-in place before the server starts. It wraps only the server, not the web dev server:
+**A hard ceiling, enforced by the kernel.** Sakuya puts itself under it as it starts:
 
 | Platform | Mechanism | Notes |
 |---|---|---|
@@ -140,10 +129,9 @@ in place before the server starts. It wraps only the server, not the web dev ser
 | Docker | the container's `cpus` / `mem_limit`, set in `docker-compose.yml` or your `docker-compose.override.yml` | The app detects the CPU quota and sizes itself to it, so there's nothing to repeat in `sakuya.config.json`. |
 
 Past the memory ceiling, allocations fail (the process is OOM-killed on Linux), the same as Docker's
-`mem_limit`. `--max-old-space-size` would not be a substitute: most of this app's memory is not JS
-heap but libvips buffers, onnxruntime arenas, ffmpeg children and SQLite page cache.
+`mem_limit`.
 
-The launcher and the server's boot log both state what is actually enforced, not what was asked
+The boot log states what is actually enforced, not what was asked
 for. A `limits.memory` that isn't binding says `NOT enforced` out loud, instead of a clean boot
 implying a cap that isn't there:
 

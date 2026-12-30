@@ -1,0 +1,12 @@
+# The server without the app, for a machine used from a browser:
+#   systemctl --user enable --now sakuya-server
+[Unit]
+Description=Sakuya media server
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/sakuya-server
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

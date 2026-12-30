@@ -4,3 +4,5 @@ bun.lock
 apps/server/data
 docs/screenshots
 desktop/stage
+cpp/build*
+cpp/dist

@@ -9,8 +9,7 @@
 Point it at folders of images and videos — it scans, thumbnails, and auto-tags your
 collection with an AI booru-style tagger, then gets out of your way.
 
-[![Bun](https://img.shields.io/badge/runtime-Bun-f472b6?logo=bun&logoColor=white)](https://bun.sh)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![C++20](https://img.shields.io/badge/C%2B%2B-20-00599c?logo=cplusplus&logoColor=white)](https://isocpp.org)
 [![React](https://img.shields.io/badge/React-18-61dafb?logo=react&logoColor=black)](https://react.dev)
 [![SQLite](https://img.shields.io/badge/db-SQLite-003b57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue)](#license)
@@ -20,6 +19,13 @@ collection with an AI booru-style tagger, then gets out of your way.
 ---
 
 ## Screenshots
+
+**The app** — in a window with a title bar of its own, in either of its two looks
+
+| | |
+|---|---|
+| <img src="docs/screenshots/app-explore.webp" alt="Explore in the app" /> | <img src="docs/screenshots/app-glass.webp" alt="The dashboard in the Liquid Glass look" /> |
+| <img src="docs/screenshots/app-viewer.webp" alt="A picture opened in the app" /> | <img src="docs/screenshots/app-menu.webp" alt="The menu next to the window buttons" /> |
 
 <table>
 <tr>
@@ -46,6 +52,8 @@ collection with an AI booru-style tagger, then gets out of your way.
 </tr>
 </table>
 
+<sub>Pictures in the app: [Pepper&Carrot](https://www.peppercarrot.com) by David Revoy (CC BY 4.0) and sample photos.</sub>
+
 ## Features
 
 - 🗂 **Libraries** — organize media into libraries backed by watched folders, with auto-scan that cleans up missing files and thumbnails; drag to reorder, rename inline
@@ -66,56 +74,87 @@ collection with an AI booru-style tagger, then gets out of your way.
 - 🗑 **Trash** — deletes go to a trash for 30 days and restore with their tags, like and boards
 - 💾 **Backups** — scheduled database backups that keep the newest few
 - 📤 **Uploads** — drop files onto a library, with progress that follows you around the app
-- 🖼 **Thumbnails** — automatic thumbnails for images and video (Sharp + FFmpeg), with an opt-out if you'd rather serve originals; hover a video card to scrub through its frames
+- 🖼 **Thumbnails** — automatic thumbnails for images and video (libvips + FFmpeg), with an opt-out if you'd rather serve originals; hover a video card to scrub through its frames
 - ⬇️ **Downloader** — batch-download from URLs with gallery-dl (auto-installed), cookie file support, an interactive console, and live progress over SSE
 - 🎬 **Transcoding** — browser-incompatible video formats are converted to mp4 in the background and served automatically
 - 📊 **Job Tracking** — every scan/tag/thumbnail/download/model-download runs as a trackable background job
 - 🔒 **Private by Default** — listens on loopback only; open it to your network with an optional password gate (signed, expiring sessions)
 - 🎚 **Resource Limits** — one CPU budget sizes job concurrency and every thread pool, plus a real memory ceiling enforced by the OS
 - ⚙️ **Searchable Settings** — every setting on one page, found by typing what you want to change
-- 🖥 **Desktop App** — Windows and Linux installers that update themselves in the background
+- 🖥 **Desktop App** — a window of its own on Windows and Linux, that updates itself; or use it from a browser, or as a server only
 
 ## Tech Stack
 
 | Layer | Choice |
 |---|---|
-| Runtime & package manager | [Bun](https://bun.sh) |
-| Backend | Express + TypeScript, SQLite via Drizzle ORM |
+| Server | C++20, one executable with the web UI inside, SQLite |
+| Desktop app | C++20 around the system's web view: WebKitGTK on Linux, WebView2 on Windows |
 | Frontend | React 18 + Vite, React Router, Tailwind CSS |
-| ML | ONNX Runtime (`onnxruntime-node`), WD SwinV2 tagger, CCIP for characters, CLIP ViT-B/32 for search by description |
-| Media processing | Sharp (images), FFmpeg/FFprobe (video/transcoding) |
+| ML | ONNX Runtime, WD SwinV2 tagger, CCIP for characters, CLIP ViT-B/32 for search by description |
+| Media processing | libvips (images), FFmpeg/FFprobe (video/transcoding) |
 | Downloads | gallery-dl |
 
 ## Quick Start
 
-Needs **Bun 1.4.2 or newer** (`bun upgrade`) — older versions crash while thumbnailing and leak memory
-while playing video on Windows.
+Get it from the [releases page](https://github.com/rene-roid/sakuya/releases):
 
-```bash
-bun install   # install deps for all workspaces
-bun dev       # server on :3777, web on :5173 (Vite proxies /api)
-```
+**The app**, in a window of its own:
 
-Open `http://localhost:5173`. No configuration required to start — everything lives under
-`apps/server/data/` by default, or in `~/.sakuya/` if that folder exists (`./setup.sh` offers to create
-it, and Settings > System can move an existing library there).
+| System | File |
+|---|---|
+| Windows 10 and 11 | `Sakuya-X.Y.Z-win-x64.exe` |
+| Any Linux | `Sakuya-X.Y.Z-linux-x86_64.AppImage`: make it executable and start it |
+| Debian 12, Ubuntu 22.04, Mint and newer | `Sakuya-X.Y.Z-linux-x64.deb`: `sudo apt install ./Sakuya-*.deb` |
+| Fedora, openSUSE | `Sakuya-X.Y.Z-linux-x64.rpm`: `sudo dnf install ./Sakuya-*.rpm` or `sudo zypper install ./Sakuya-*.rpm` |
+| Arch, Manjaro | `Sakuya-X.Y.Z-linux-x64.pkg.tar.zst`: `sudo pacman -U Sakuya-*.pkg.tar.zst` |
+| Linux, without root | `Sakuya-X.Y.Z-linux-x64.tar.gz`: unpack it and run `./install.sh` |
 
-Prefer scripts? `./setup.sh` installs Bun for you if it's missing, `./run.sh` starts dev, and
-`./update.sh` pulls + reinstalls. `.bat` equivalents exist for Windows.
+**The server alone**, used from a browser:
+
+| System | File |
+|---|---|
+| Linux (glibc 2.28 or newer) | `Sakuya-server-X.Y.Z-linux-x64.tar.gz` |
+| Windows | `Sakuya-server-X.Y.Z-win32-x64.zip` |
+
+For Linux on ARM there is an `arm64` file of each. The Arch one is built but not tried before a release.
+
+The server needs nothing installed: unpack it, start `sakuya` (`sakuya-server.exe` on Windows) and open
+`http://localhost:3777`. No configuration required to start. Its data goes to `~/.sakuya/` if that folder
+exists, else to `data/` next to the program; Settings > System can move it.
+
+Coming from 1.x? Your library stays, and a copy of it from before is kept as `backups/before-2.0.db`. See the
+[notes of 2.0](apps/web/src/releases/2.0.0.md) for what each kind of install has to do.
+
+From a checkout, `./setup.sh` gets the build for that version, `./run.sh` starts it and `./update.sh` pulls and
+updates. `.bat` equivalents exist for Windows. To compile it yourself, see [cpp/README.md](cpp/README.md).
 
 ### Desktop app
 
-Each release attaches a Linux AppImage and a Windows installer (`.exe`) to its GitHub page. Both
-bundle Bun and keep their config and data in `~/.sakuya/`. Closing the window leaves Sakuya running in
-the tray. **Start at Login** in the tray menu (or the window's Sakuya menu) turns autostart on or off.
-The app updates itself: it downloads a new release in the background, backs up the database, and
-restarts into it when you say so or on the next start. **Update Automatically** in the tray menu turns
-this off.
-To build one locally: `cd desktop && npm ci && npm run stage && npm run dist`.
+It keeps its config and data in `~/.sakuya/`. The top bar moves the window, and the ⋯ menu next to the window
+buttons has what the tray icon has: **Open in Browser**, **Start at Login**, updates and **Quit**. Closing the
+window leaves Sakuya running in the tray.
+
+| Start it with | To get |
+|---|---|
+| nothing | the app in its window |
+| `--browser` | the page in your browser |
+| `--server` | only the server and the tray icon |
+
+On Linux these are also in the menu of its launcher. The `.deb`, `.rpm` and Arch packages have the server as
+`sakuya-server` too, and a service for it: `systemctl --user enable --now sakuya-server`.
+
+On Windows and from the AppImage the app updates itself: it downloads a new release in the background, backs up
+the database, and restarts into it when you say so or on the next start. **Update Automatically** in the menu
+turns this off. The other packages say when there is a new version, and are updated by installing it.
+
+On Linux the window needs WebKitGTK, which the packages bring along; for the AppImage it is
+`libwebkit2gtk-4.1-0` on Debian and Ubuntu, `webkit2gtk4.1` on Fedora and `webkit2gtk-4.1` on Arch. H.264 video
+needs `gstreamer1.0-libav`. Without WebKitGTK, Sakuya opens in your browser instead. On Windows the app installs
+WebView2 by itself in the rare case it is missing.
 
 To release, commit the notes as `apps/web/src/releases/X.Y.Z.md`, then run the **Release** workflow
 from the Actions tab (or `gh workflow run release.yml -f version=X.Y.Z`). It bumps `package.json`,
-runs the checks, tags `vX.Y.Z`, builds both installers and publishes the GitHub release.
+runs the checks, tags `vX.Y.Z`, builds every package and publishes the GitHub release.
 
 ### Docker
 
@@ -130,8 +169,8 @@ at the same absolute path they have on the host.
 
 ## Configuration
 
-Everything is configured in one file, **`sakuya.config.json`** in the repository root — read by the
-server, the web dev server and Docker alike. It's created with the defaults on first run, is
+Everything is configured in one file, **`sakuya.config.json`** next to the program, or in the root of a
+checkout — read by the server, the web dev server and Docker alike. It's created with the defaults on first run, is
 gitignored, and every key is optional. Restart after editing it.
 
 ```json
@@ -148,9 +187,9 @@ gitignored, and every key is optional. Restart after editing it.
 |---|---|---|
 | `server.port` | `3777` | API server port (the web dev server follows it). |
 | `server.host` | `127.0.0.1` | Interface to bind. Set `0.0.0.0` to reach Sakuya from other machines — turn `auth` on first. |
-| `server.dataDir` | `null` | DB, thumbnails, uploads and models. `null` = `~/.sakuya` if it exists, else `apps/server/data`. |
+| `server.dataDir` | `null` | DB, thumbnails, uploads and models. `null` = `~/.sakuya` if it exists, else `data` next to the program (`apps/server/data` in a checkout). |
 | `server.https` | `false` | Mark the login cookie `Secure`. Only with HTTPS in front. |
-| `web.port` | `5173` | Web interface port. |
+| `web.port` | `5173` | Port of the web dev server. Not used otherwise: the server serves the web interface on its own port. |
 | `auth.enabled` / `auth.secret` | `false` / `""` | Require a password. Changing the secret signs everyone out. Settings > Security sets or changes it (asking for the current one first); editing this file works too and applies without a restart, which is how you reset a forgotten one. |
 | `limits.cpus` | `null` | CPU budget in cores (fractions allowed). Sizes job concurrency and ffmpeg/onnx/libvips threads. |
 | `limits.memory` | `null` | Hard memory ceiling, e.g. `"2g"`, enforced via systemd (Linux) or a job object (Windows). |
@@ -169,10 +208,12 @@ enforced per platform, the workspace layout, and which folders you should never 
 ## Development
 
 ```bash
-bun run test        # server tests (each suite boots its own server + DB)
-bun typecheck
-bun lint
-bun format
+bun install && bun run build            # the web UI, which gets compiled in
+cmake -S cpp -B cpp/build -G Ninja && ninja -C cpp/build
+cpp/build/sakuya_tests                  # server tests, each suite with its own data folder
+
+cpp/build/sakuya & bun dev:web          # the web dev server on :5173 proxies /api to it
+bun typecheck && bun lint && bun run test
 ```
 
 ## API
@@ -196,21 +237,25 @@ health check. Full reference with request/response shapes: **[docs/API.md](docs/
 
 ```
 sakuya/
+├── cpp/                   # The server and the desktop app (see cpp/README.md)
+│   ├── src/
+│   │   ├── routes/        # API endpoints
+│   │   ├── services/      # Scanning, thumbnailing, tagging, downloading
+│   │   ├── app/           # Start-up, settings, sign-in, jobs, database schema
+│   │   └── core/          # HTTP, database, images, processes, files
+│   ├── desktop/           # Window, tray, updates
+│   └── tests/
 ├── apps/
-│   ├── server/          # Bun + Express backend
+│   ├── web/               # React frontend
 │   │   └── src/
-│   │       ├── routes/    # API endpoints
-│   │       ├── services/  # Scanning, thumbnailing, tagging, downloading, job queue
-│   │       └── db/        # Drizzle schema + SQLite connection
-│   └── web/              # React frontend
-│       └── src/
-│           ├── routes/     # Pages
-│           ├── components/
-│           ├── hooks/
-│           ├── lib/
-│           └── releases/   # Release notes (one X.Y.Z.md per version) shown as "What's new"
-├── packages/shared/      # Types, config schema and utilities shared between server and web
-├── desktop/               # Electron shell: tray, auto-update, bundles Bun + the server
+│   │       ├── routes/     # Pages
+│   │       ├── components/
+│   │       ├── hooks/
+│   │       ├── lib/
+│   │       └── releases/   # Release notes (one X.Y.Z.md per version) shown as "What's new"
+│   └── server/            # The earlier Bun + Express server, kept for reference; no longer shipped
+├── packages/shared/       # Types, config schema and utilities of the web interface
+├── desktop/               # Turns a build into the desktop packages
 ├── docker/                # nginx config for the container build
 ├── docs/                  # Guides, API reference and screenshots
 └── .github/workflows/     # CI, desktop builds and the manual Release workflow

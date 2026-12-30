@@ -57,7 +57,6 @@ The roadmap plan asked for ten live test lanes per PR on cloud VMs and a 30 to 6
 - A database whose characters already point at a tag that was merged away before the review fixes is not repaired. The fix only stops new cases; renaming the character onto the merge target repairs one by hand.
 - No test covers restoring a gallery-dl sidecar when its file comes back under a "(restored)" name.
 - Folders that a removed download's files came from are kept even when empty, so a restore from the trash still has a folder to go back to.
-- After a failed desktop update install, the code that restarts the server in `desktop/main.js` passed a syntax check but never ran under Electron; only `desktop/updates.js` is under test.
 - A web page can still read from a Sakuya without a login if it points its own domain at this machine (DNS rebinding). Writes from other websites are refused; checking the `Host` header would also refuse people who use a name of their own. Turn login on if that matters.
 - In Docker every client reaches the server through the web container, so five wrong passwords from one device lock all of them out for ten minutes.
 - Deleting a library of 100,000 files takes about a minute. The time goes into the search index, and other requests are answered meanwhile.
